@@ -1,6 +1,7 @@
 /// Model aset katalog yang dipakai seluruh layar admin.
 class AdminAsset {
   AdminAsset({
+    this.id,
     required this.title,
     required this.sales,
     required this.rating,
@@ -11,8 +12,16 @@ class AdminAsset {
     required this.active,
     this.imageUrl,
     this.modelPath,
+    this.description = '',
+    this.quads = '',
+    this.dcc = '',
+    this.texture = '',
+    this.tags = const [],
+    this.sizeLabel = '',
+    this.fileName = '',
   });
 
+  final String? id;
   String title;
   String sales;
   String rating;
@@ -25,6 +34,15 @@ class AdminAsset {
 
   /// Path aset `.glb` di dalam bundle (mis. `assets/models/...`).
   final String? modelPath;
+
+  /// Data teknis dari formulir unggah admin, disimpan ke tabel `assets`.
+  final String description;
+  final String quads;
+  final String dcc;
+  final String texture;
+  final List<String> tags;
+  final String sizeLabel;
+  final String fileName;
 }
 /// Model 3D nyata yang tersedia di `assets/models/characters/`.
 const f14Model = 'assets/models/characters/grumman_f-14_tomcat_fighter_jet.glb';

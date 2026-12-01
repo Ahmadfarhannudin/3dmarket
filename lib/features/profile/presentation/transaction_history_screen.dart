@@ -1,10 +1,17 @@
+import 'dart:convert';
+
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
+import 'package:model_viewer_plus/model_viewer_plus.dart';
 import 'package:_3dmarket/app/router.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
+import 'package:_3dmarket/core/data/asset_catalog.dart';
 import 'package:_3dmarket/core/data/invoice_pdf_generator.dart';
 import 'package:_3dmarket/core/data/license_pdf_generator.dart';
 import 'package:_3dmarket/core/data/purchase_store.dart';
+import 'package:_3dmarket/core/utils/model_source.dart';
+import 'package:_3dmarket/features/checkout/presentation/payment_webview_screen.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 class TransactionHistoryScreen extends StatefulWidget {
   const TransactionHistoryScreen({super.key});
@@ -17,11 +24,15 @@ class TransactionHistoryScreen extends StatefulWidget {
 class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   String _query = '';
   String _filter = 'Semua Status';
+  List<_Transaction> _orders = [];
+  bool _loading = true;
+  String? _resumingOrderId;
 
   @override
   void initState() {
     super.initState();
     PurchaseStore.instance.addListener(_onStoreChanged);
+    _loadOrders();
   }
 
   @override
@@ -34,71 +45,48 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     if (mounted) setState(() {});
   }
 
-  /// Pembelian baru muncul paling atas, diikuti transaksi contoh.
-  List<_Transaction> get _all => [
-    for (final record in PurchaseStore.instance.items)
-      _Transaction.fromRecord(record),
-    ..._demoItems,
-  ];
+  Future<void> _loadOrders() async {
+    if (mounted) setState(() => _loading = true);
+    try {
+      await PurchaseStore.hydrate();
+      if (SupabaseService.instance.isLoggedIn) {
+        final results = await Future.wait([
+          SupabaseService.instance.getMyOrders(),
+          AssetCatalog.load(),
+        ]);
+        final rows = results[0] as List<Map<String, dynamic>>;
+        final catalog = results[1] as List<CatalogAsset>;
+        final parsed = rows
+            .map((r) => _Transaction.fromOrderRow(r, catalog: catalog))
+            .toList();
+        if (mounted) {
+          setState(() {
+            _orders = parsed;
+            _loading = false;
+          });
+        }
+        return;
+      }
+    } catch (_) {}
 
-  static const _demoItems = <_Transaction>[
-    _Transaction(
-      id: '#ORD-202611-8921',
-      date: '10 Nov 2026, 14:32',
-      title: 'Cyberpunk Cybernetic Arm Rigged',
-      subtitle: '1 Aset 3D (.blend, .glb)',
-      payment: 'QRIS Instant',
-      amount: 'Rp 91.000',
-      image: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBb7s7C6IL2oVd0AINCKPk-9nWlxjFfwBTsCP_M-wYj5WPeE_JzaVsiYP79Hd1J5vmAsiLNRT-tNBfM9gJ8j4PADasmWK5Bg2msvpmo2OcMq8dJcjPl2lF5qMVGI6dNRKoGnXIaOv3Du2fj9kjJDFazVVyCRFudnasjpsGtaDvKedUKLp1pvap_3RwjlKA-PaQkKMgj0aZkmXmzSCpG6gCmzMBB1im4s_SS8_o5k28',
-      status: 'Berhasil',
-      format: '.blend, .glb',
-      category: 'Characters',
-      sizeLabel: '48 MB',
-      creator: 'Studio 3DMarket',
-    ),
-    _Transaction(
-      id: '#ORD-202610-7412',
-      date: '28 Okt 2026, 09:15',
-      title: 'Chronograph Horology',
-      subtitle: 'Kompatibel Unreal & Unity',
-      payment: 'BCA Virtual Account',
-      amount: 'Rp 115.000',
-      image: 'https://lh3.googleusercontent.com/aida-public/AB6AXuDyuOJgHGhC_Qnec62DPOCd437Es9tIno52Ur_c_3L8nJ1DHT57NjiPz8G_F5zJoySGD58ZpLnpAFAIxJpkLRxCFtxFreCo20BDik0qZPOcweaydYsclrdYf_S3vqxMW3iTJw3NtHv0GoYwGCloSqvjj71MjIQCCNs2BTZmSAbz_FHItPjpBmRl_NzCBHzE2Gf7bZ91Ip8FfKN9okhjd34hQIMFC-QHlNKYzPHH4Bo',
-      status: 'Berhasil',
-      format: '.fbx, .glb',
-      category: 'Props',
-      sizeLabel: '26 MB',
-      creator: 'Horology Lab',
-    ),
-    _Transaction(
-      id: '#ORD-202610-6190',
-      date: '14 Okt 2026, 18:20',
-      title: 'Medieval Fortress Gate',
-      subtitle: 'PBR 4K Textures Included',
-      payment: 'GoPay Direct',
-      amount: 'Rp 85.000',
-      image: 'https://lh3.googleusercontent.com/aida-public/AB6AXuDAm2g3QOPA2tJKWcqMPqpLNPQFj1hVi-ZfAEiYmt7P4QiiH4Ik8urUO9N9ja4jgAjRvQ1bSCKsTgqfy8wZVgIs-cqZ5HhNjFCR8KiRt2QazJhrYBT6hrjNT--F_8tH8wVmgHjEzn5tTWF2Wozdke1Xf0QaY_YvVFkQ4UynoNZFAV1cGvWaSNdCRRZQypBsa0lb8AiYy0JWBfAp6Vcm1pDWWsC3O3hI7DK23DXtdro',
-      status: 'Berhasil',
-      format: '.glb, .obj',
-      category: 'Environment',
-      sizeLabel: '64 MB',
-      creator: 'Ars Medievalis',
-    ),
-    _Transaction(
-      id: '#ORD-202609-3104',
-      date: '02 Sep 2026, 11:04',
-      title: 'Futuristic Racing Drone',
-      subtitle: 'Batas waktu: 45 menit lagi',
-      payment: 'Briva / Mandiri VA',
-      amount: 'Rp 65.000',
-      image: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAfzQ2SHA60z2IwK1GmuiI1JjoH1lRqTnuJj52e1uUfUFTta2Vn8DMKWN9-sU4_kZvbE32skWtoLjMng7q44LJWA0ZMK092BO-FuwZMLYH9PZw9RMBkNJmLd97KpIg2hXdYB_d5x4jW9Dr5o4nBIJGiZSkTFZDzlis4Hnf4E5NiKGZM6EofLi5KbKUgf-ntaGEYPmrLtEtrdYYKvP5iSQjlzt_5IzsuIyP41LoK18A',
-      status: 'Menunggu Pembayaran',
-      format: '.glb',
-      category: 'Vehicles',
-      sizeLabel: '18 MB',
-      creator: 'Drone Works',
-    ),
-  ];
+    if (mounted) {
+      setState(() {
+        _orders = [
+          for (final record in PurchaseStore.instance.items)
+            _Transaction.fromRecord(record),
+        ];
+        _loading = false;
+      });
+    }
+  }
+
+  List<_Transaction> get _all {
+    if (_orders.isNotEmpty) return _orders;
+    return [
+      for (final record in PurchaseStore.instance.items)
+        _Transaction.fromRecord(record),
+    ];
+  }
 
   List<_Transaction> get _filtered => _all.where((item) {
     final q = _query.toLowerCase();
@@ -106,9 +94,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         item.title.toLowerCase().contains(q) ||
         item.id.toLowerCase().contains(q);
     final matchesFilter =
-        _filter == 'Semua Status' ||
-        (_filter == 'Berhasil' && item.status == 'Berhasil') ||
-        (_filter == 'Menunggu' && item.status != 'Berhasil');
+        _filter == 'Semua Status' || item.status == _filter;
     return matchesQuery && matchesFilter;
   }).toList();
 
@@ -198,14 +184,22 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                 ),
                 _statusChip(
                   'Menunggu',
-                  '${_all.where((item) => item.status != 'Berhasil').length}',
+                  '${_all.where((item) => item.status == 'Menunggu').length}',
                 ),
-                _statusChip('Dibatalkan', '0'),
+                _statusChip(
+                  'Dibatalkan',
+                  '${_all.where((item) => item.status == 'Dibatalkan').length}',
+                ),
               ],
             ),
           ),
           const SizedBox(height: 16),
-          if (_filtered.isEmpty)
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_filtered.isEmpty)
             const _EmptyTransactions()
           else
             for (final item in _filtered) ...[
@@ -278,7 +272,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   }
 
   Widget _transactionCard(_Transaction item) {
-    final pending = item.status != 'Berhasil';
+    final isPaid = item.status == 'Berhasil';
+    final isPending = item.status == 'Menunggu';
+    final isResuming = _resumingOrderId == item.rawOrderId;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
       decoration: _cardDecoration(),
@@ -320,7 +316,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _thumbnail(item.image),
+              _thumbnail(item.image, item.modelUrl),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -352,21 +348,23 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                     Row(
                       children: [
                         Icon(
-                          pending ? Icons.timer_outlined : Icons.qr_code_2,
+                          isPending ? Icons.timer_outlined : Icons.qr_code_2,
                           size: 15,
-                          color: pending
+                          color: isPending
                               ? AppColors.error
                               : AppColors.secondary,
                         ),
                         const SizedBox(width: 5),
                         Flexible(
                           child: Text(
-                            item.payment,
+                            isPending && item.deadlineLabel.isNotEmpty
+                                ? item.deadlineLabel
+                                : item.payment,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
-                              color: pending
+                              color: isPending
                                   ? AppColors.error
                                   : AppColors.onSurfaceVariant,
                             ),
@@ -428,7 +426,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
               ),
-              if (!pending)
+              if (isPaid)
                 OutlinedButton.icon(
                   onPressed: () =>
                       InvoicePdfGenerator.showPreview(context, item.toRecord()),
@@ -452,9 +450,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                     ),
                   ),
                 )
-              else
+              else if (isPending)
                 TextButton.icon(
-                  onPressed: () => context.push(AppRouter.checkout),
+                  onPressed: isResuming ? null : () => _resumePayment(item),
                   style: TextButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: AppColors.onPrimary,
@@ -464,10 +462,19 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                       borderRadius: BorderRadius.circular(5),
                     ),
                   ),
-                  icon: const Icon(Icons.arrow_forward, size: 16),
-                  label: const Text(
-                    'Lanjutkan Pembayaran',
-                    style: TextStyle(
+                  icon: isResuming
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.onPrimary,
+                          ),
+                        )
+                      : const Icon(Icons.arrow_forward, size: 16),
+                  label: Text(
+                    isResuming ? 'Memeriksa...' : 'Lanjutkan Pembayaran',
+                    style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -480,7 +487,71 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     );
   }
 
-  Widget _thumbnail(String image) {
+  Future<void> _resumePayment(_Transaction item) async {
+    setState(() => _resumingOrderId = item.rawOrderId);
+    try {
+      final latestStatus = await SupabaseService.instance.verifyMidtransPayment(
+        item.rawOrderId,
+      );
+      if (!mounted) return;
+
+      if (latestStatus == 'paid') {
+        _snack('Pembayaran sudah berhasil dikonfirmasi!');
+        await _loadOrders();
+        return;
+      }
+      if (latestStatus == 'cancelled') {
+        _snack('Batas waktu pembayaran sudah habis.');
+        await _loadOrders();
+        return;
+      }
+
+      if (item.snapToken.isEmpty && item.redirectUrl.isEmpty) {
+        _snack(
+          'Sesi pembayaran lama tidak memiliki token. Silakan buat pesanan baru.',
+        );
+        return;
+      }
+
+      await context.push(
+        AppRouter.paymentWebView,
+        extra: PaymentWebViewArgs(
+          record: item.toRecord(),
+          redirectUrl: item.redirectUrl,
+          snapToken: item.snapToken,
+        ),
+      );
+      if (mounted) await _loadOrders();
+    } catch (e) {
+      if (mounted) _snack('Gagal melanjutkan pembayaran: $e');
+    } finally {
+      if (mounted) setState(() => _resumingOrderId = null);
+    }
+  }
+
+  Widget _thumbnail(String image, String modelUrl) {
+    Widget fallback() {
+      if (modelUrl.isNotEmpty) {
+        return IgnorePointer(
+          child: ModelViewer(
+            src: resolveModelSource(modelUrl),
+            backgroundColor: AppColors.surfaceContainerHigh,
+            autoRotate: false,
+            cameraControls: false,
+            disableZoom: true,
+            disablePan: true,
+            loading: Loading.eager,
+            debugLogging: false,
+            relatedCss: 'model-viewer{--poster-color:transparent;}',
+          ),
+        );
+      }
+      return Container(
+        color: AppColors.surfaceContainerHigh,
+        child: const Icon(Icons.view_in_ar, color: AppColors.outline),
+      );
+    }
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: SizedBox(
@@ -490,18 +561,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           fit: StackFit.expand,
           children: [
             if (image.isEmpty)
-              Container(
-                color: AppColors.surfaceContainerHigh,
-                child: const Icon(Icons.view_in_ar, color: AppColors.outline),
-              )
+              fallback()
             else
               Image.network(
                 image,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                  color: AppColors.surfaceContainerHigh,
-                  child: const Icon(Icons.view_in_ar, color: AppColors.outline),
-                ),
+                errorBuilder: (_, _, _) => fallback(),
               ),
             Positioned(
               right: 5,
@@ -526,11 +591,28 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   }
 
   Widget _statusBadge(String status) {
-    final pending = status != 'Berhasil';
+    final isPaid = status == 'Berhasil';
+    final isCancelled = status == 'Dibatalkan';
+    final bgColor = isPaid
+        ? const Color(0xFFE8FAF1)
+        : isCancelled
+        ? const Color(0xFFFDECEC)
+        : const Color(0xFFFFF7E1);
+    final dotColor = isPaid
+        ? const Color(0xFF009B68)
+        : isCancelled
+        ? AppColors.error
+        : const Color(0xFFD17A00);
+    final textColor = isPaid
+        ? const Color(0xFF006C4A)
+        : isCancelled
+        ? AppColors.error
+        : const Color(0xFF8A5300);
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: pending ? const Color(0xFFFFF7E1) : const Color(0xFFE8FAF1),
+        color: bgColor,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
@@ -540,9 +622,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             width: 7,
             height: 7,
             decoration: BoxDecoration(
-              color: pending
-                  ? const Color(0xFFD17A00)
-                  : const Color(0xFF009B68),
+              color: dotColor,
               shape: BoxShape.circle,
             ),
           ),
@@ -553,9 +633,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
               fontFamily: 'Public Sans',
               fontSize: 11.5,
               fontWeight: FontWeight.w500,
-              color: pending
-                  ? const Color(0xFF8A5300)
-                  : const Color(0xFF006C4A),
+              color: textColor,
             ),
           ),
         ],
@@ -597,7 +675,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           ),
           const SizedBox(height: 14),
           const Text(
-            'POLYCRAFT DIGITAL VAULT â€¢ 2026',
+            '3DMARKET DIGITAL VAULT • 2026',
             style: TextStyle(
               fontFamily: 'Public Sans',
               fontSize: 10.5,
@@ -636,6 +714,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 class _Transaction {
   const _Transaction({
     required this.id,
+    required this.rawOrderId,
     required this.date,
     required this.title,
     required this.subtitle,
@@ -643,23 +722,139 @@ class _Transaction {
     required this.amount,
     required this.image,
     required this.status,
+    this.modelUrl = '',
+    this.snapToken = '',
+    this.redirectUrl = '',
+    this.deadlineLabel = '',
     this.format = '.glb',
     this.category = 'Umum',
-    this.sizeLabel = 'â€”',
+    this.sizeLabel = '—',
     this.creator = 'Studio 3DMarket',
     this.record,
   });
+
+  static String _lookupImageUrl(
+    String modelUrl,
+    String title,
+    List<CatalogAsset> catalog,
+  ) {
+    for (final asset in catalog) {
+      if ((modelUrl.isNotEmpty && asset.modelSource == modelUrl) ||
+          asset.title == title) {
+        if (asset.previewUrl.isNotEmpty) return asset.previewUrl;
+      }
+    }
+    return '';
+  }
+
+  /// Membentuk baris riwayat dari baris tabel `orders` Supabase (termasuk pending).
+  factory _Transaction.fromOrderRow(
+    Map<String, dynamic> order, {
+    List<CatalogAsset> catalog = const [],
+  }) {
+    final orderId = order['order_id']?.toString() ?? '';
+    final rawStatus = order['status']?.toString() ?? 'pending';
+    final status = switch (rawStatus) {
+      'paid' => 'Berhasil',
+      'cancelled' => 'Dibatalkan',
+      _ => 'Menunggu',
+    };
+
+    final itemsRaw = order['order_items'];
+    final itemsList = itemsRaw is List ? itemsRaw : const [];
+    final firstItem = itemsList.isNotEmpty && itemsList.first is Map
+        ? Map<String, dynamic>.from(itemsList.first as Map)
+        : <String, dynamic>{};
+
+    final title = firstItem['title']?.toString() ?? 'Aset 3D';
+    final format = firstItem['format']?.toString() ?? '.glb';
+    final sizeLabel = firstItem['size_label']?.toString() ?? '—';
+    final creator = firstItem['creator']?.toString() ?? 'Studio 3DMarket';
+    final modelUrl = firstItem['model_url']?.toString() ?? '';
+    final itemPrice = (firstItem['price'] as num?)?.toInt() ?? 0;
+    final total = (order['total'] as num?)?.toInt() ?? itemPrice;
+    final serviceFee = (order['service_fee'] as num?)?.toInt() ??
+        (total > itemPrice ? total - itemPrice : 0);
+
+    final assetRel = firstItem['assets'];
+    final assetMap = assetRel is Map ? Map<String, dynamic>.from(assetRel) : null;
+    var imageUrl = assetMap?['image_url']?.toString() ?? '';
+    if (imageUrl.isEmpty) {
+      imageUrl = _lookupImageUrl(modelUrl, title, catalog);
+    }
+
+    String snapToken = '';
+    String redirectUrl = '';
+    final note = order['note']?.toString() ?? '';
+    if (note.startsWith('{')) {
+      try {
+        final parsed = jsonDecode(note);
+        if (parsed is Map) {
+          snapToken = parsed['token']?.toString() ?? '';
+          redirectUrl = parsed['redirect_url']?.toString() ?? '';
+        }
+      } catch (_) {}
+    }
+
+    final createdAt =
+        DateTime.tryParse(order['created_at']?.toString() ?? '')?.toLocal() ??
+        DateTime.now();
+    final deadline = createdAt.add(const Duration(hours: 24));
+    final deadlineLabel =
+        'Bayar sebelum ${formatPurchaseDate(deadline)}';
+
+    final record = PurchaseRecord(
+      orderId: orderId,
+      licenseKey: firstItem['license']?.toString() ?? 'Standard',
+      title: title,
+      category: 'Umum',
+      format: format,
+      sizeLabel: sizeLabel,
+      creator: creator,
+      description: firstItem['description']?.toString() ?? '',
+      modelUrl: modelUrl,
+      imageUrl: imageUrl,
+      itemPrice: itemPrice,
+      serviceFee: serviceFee,
+      total: total,
+      paymentMethod: order['payment_method']?.toString() ?? '',
+      purchasedAt: createdAt,
+    );
+
+    return _Transaction(
+      id: '#$orderId',
+      rawOrderId: orderId,
+      date: formatPurchaseDate(createdAt),
+      title: title,
+      subtitle: '1 Aset 3D ($format) · $sizeLabel',
+      payment: order['payment_method']?.toString() ?? '',
+      amount: formatRupiah(total),
+      image: imageUrl,
+      modelUrl: modelUrl,
+      status: status,
+      snapToken: snapToken,
+      redirectUrl: redirectUrl,
+      deadlineLabel: deadlineLabel,
+      format: format,
+      category: 'Umum',
+      sizeLabel: sizeLabel,
+      creator: creator,
+      record: record,
+    );
+  }
 
   /// Membentuk baris riwayat dari pembelian yang benar-benar terjadi.
   factory _Transaction.fromRecord(PurchaseRecord record) {
     return _Transaction(
       id: '#${record.orderId}',
+      rawOrderId: record.orderId,
       date: record.purchasedAtLabel,
       title: record.title,
-      subtitle: '1 Aset 3D (${record.format}) Â· ${record.sizeLabel}',
+      subtitle: '1 Aset 3D (${record.format}) · ${record.sizeLabel}',
       payment: record.paymentMethod,
       amount: record.totalLabel,
-      image: '',
+      image: record.imageUrl,
+      modelUrl: record.modelUrl,
       status: 'Berhasil',
       format: record.format,
       category: record.category,
@@ -670,13 +865,18 @@ class _Transaction {
   }
 
   final String id;
+  final String rawOrderId;
   final String date;
   final String title;
   final String subtitle;
   final String payment;
   final String amount;
   final String image;
+  final String modelUrl;
   final String status;
+  final String snapToken;
+  final String redirectUrl;
+  final String deadlineLabel;
   final String format;
   final String category;
   final String sizeLabel;

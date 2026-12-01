@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:_3dmarket/core/data/invoice_pdf_generator.dart';
@@ -14,180 +14,182 @@ void showAdminOrderSheet(
   AdminOrder order, {
   required VoidCallback onMarkPaid,
 }) {
-    final paid = order.status == AdminOrderStatus.paid;
+  final paid = order.status == AdminOrderStatus.paid;
 
-    // Cari record pembelian jika order ini berasal dari sinkronisasi pembeli.
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                order.id,
-                style: const TextStyle(
-                  fontFamily: 'Public Sans',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.secondary,
-                ),
+  // Cari record pembelian jika order ini berasal dari sinkronisasi pembeli.
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: AppColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (sheetContext) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              order.id,
+              style: const TextStyle(
+                fontFamily: 'Public Sans',
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.secondary,
               ),
-              const SizedBox(height: 4),
-              Text(
-                order.title,
-                style: const TextStyle(
-                  fontFamily: 'Noto Serif',
-                  fontVariations: [FontVariation('wght', 600)],
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              order.title,
+              style: const TextStyle(
+                fontFamily: 'Noto Serif',
+                fontVariations: [FontVariation('wght', 600)],
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
               ),
-              const SizedBox(height: 4),
-              Text(
-                '${order.creator} • ${order.assetFormat} • ${order.sizeLabel}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.secondary,
-                ),
-              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${order.creator} • ${order.assetFormat} • ${order.sizeLabel}',
+              style: const TextStyle(fontSize: 12, color: AppColors.secondary),
+            ),
+            const SizedBox(height: 16),
+            adminSheetRow('Status', paid ? 'Lunas' : 'Pending'),
+            adminSheetRow('Pembayaran', order.payment),
+            adminSheetRow('Nominal', order.amount),
+            adminSheetRow('Waktu', order.time),
+            if (paid) ...[
               const SizedBox(height: 16),
-              adminSheetRow('Status', paid ? 'Lunas' : 'Pending'),
-              adminSheetRow('Pembayaran', order.payment),
-              adminSheetRow('Nominal', order.amount),
-              adminSheetRow('Waktu', order.time),
-              if (paid) ...[
-                const SizedBox(height: 16),
-                _LicenseCard(order: order),
-                const SizedBox(height: 8),
-                if (order.description.isNotEmpty) ...[
-                  const Text(
-                    'Deskripsi Aset',
-                    style: TextStyle(
-                      fontFamily: 'Public Sans',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.secondary,
-                    ),
+              _LicenseCard(order: order),
+              const SizedBox(height: 8),
+              if (order.description.isNotEmpty) ...[
+                const Text(
+                  'Deskripsi Aset',
+                  style: TextStyle(
+                    fontFamily: 'Public Sans',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.secondary,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    order.description,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      height: 1.5,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  height: 40,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      final record = PurchaseStore.instance.items.firstWhere(
-                        (p) => p.orderId == order.id,
-                        orElse: () => _mockRecord(order),
-                      );
-                      LicensePdfGenerator.showPreview(context, record);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.primary,
-                      side: const BorderSide(color: AppColors.primary),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    icon: const Icon(Icons.picture_as_pdf, size: 16),
-                    label: const Text(
-                      'Preview & Unduh Sertifikat Lisensi',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  order.description,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.5,
+                    color: AppColors.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  height: 40,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      final record = PurchaseStore.instance.items.firstWhere(
-                        (p) => p.orderId == order.id,
-                        orElse: () => _mockRecord(order),
-                      );
-                      InvoicePdfGenerator.showPreview(context, record);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.onSurfaceVariant,
-                      side: BorderSide(
-                        color: AppColors.outline.withValues(alpha: 0.4),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    icon: const Icon(Icons.receipt_long_outlined, size: 16),
-                    label: const Text(
-                      'Preview & Unduh Faktur PDF',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
               ],
-              const SizedBox(height: 16),
-              if (!paid)
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: TextButton(
-                    onPressed: () {
-                      onMarkPaid();
-                      Navigator.pop(sheetContext);
-                      adminSnack(context, '${order.id} ditandai lunas.');
-                    },
-                    style: TextButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: AppColors.onPrimary,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 40,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final record = PurchaseStore.instance.items.firstWhere(
+                      (p) => p.orderId == order.id,
+                      orElse: () => _mockRecord(order),
+                    );
+                    LicensePdfGenerator.showPreview(context, record);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    side: const BorderSide(color: AppColors.primary),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Text('Tandai Lunas'),
+                  ),
+                  icon: const Icon(Icons.picture_as_pdf, size: 16),
+                  label: const Text(
+                    'Preview & Unduh Sertifikat Lisensi',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),
-              if (paid)
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: TextButton(
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      adminSnack(context, 'Detail ${order.id} dibuka di riwayat transaksi.');
-                    },
-                    style: TextButton.styleFrom(
-                      backgroundColor: AppColors.surfaceContainer,
-                      foregroundColor: AppColors.onSurface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 40,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final record = PurchaseStore.instance.items.firstWhere(
+                      (p) => p.orderId == order.id,
+                      orElse: () => _mockRecord(order),
+                    );
+                    InvoicePdfGenerator.showPreview(context, record);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.onSurfaceVariant,
+                    side: BorderSide(
+                      color: AppColors.outline.withValues(alpha: 0.4),
                     ),
-                    child: const Text('Lihat Faktur'),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                  label: const Text(
+                    'Preview & Unduh Faktur PDF',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),
+              ),
             ],
-          ),
+            const SizedBox(height: 16),
+            if (!paid)
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: TextButton(
+                  onPressed: () {
+                    onMarkPaid();
+                    Navigator.pop(sheetContext);
+                    adminSnack(context, '${order.id} ditandai lunas.');
+                  },
+                  style: TextButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: AppColors.onPrimary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text('Tandai Lunas'),
+                ),
+              ),
+            if (paid)
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: TextButton(
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    adminSnack(
+                      context,
+                      'Detail ${order.id} dibuka di riwayat transaksi.',
+                    );
+                  },
+                  style: TextButton.styleFrom(
+                    backgroundColor: AppColors.surfaceContainer,
+                    foregroundColor: AppColors.onSurface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text('Lihat Faktur'),
+                ),
+              ),
+          ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
 class _LicenseCard extends StatefulWidget {
   const _LicenseCard({required this.order});
@@ -223,11 +225,7 @@ class _LicenseCardState extends State<_LicenseCard> {
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.key,
-                size: 16,
-                color: AppColors.tertiary,
-              ),
+              const Icon(Icons.key, size: 16, color: AppColors.tertiary),
               const SizedBox(width: 6),
               const Expanded(
                 child: Text(
@@ -311,18 +309,18 @@ class _LicenseCardState extends State<_LicenseCard> {
 /// Membuat PurchaseRecord contoh dari AdminOrder saat data pembeli tidak tersedia
 /// (mis. order demo atau record sudah dihapus dari store).
 PurchaseRecord _mockRecord(AdminOrder order) => PurchaseRecord(
-      orderId: order.id,
-      licenseKey: extractLicenseKey(order.id),
-      title: order.title,
-      category: 'Umum',
-      format: order.assetFormat,
-      sizeLabel: order.sizeLabel,
-      creator: order.creator,
-      description: order.description,
-      modelUrl: '',
-      itemPrice: priceValue(order.amount),
-      serviceFee: 2000,
-      total: priceValue(order.amount) + 2000,
-      paymentMethod: order.payment,
-      purchasedAt: DateTime.now(),
-    );
+  orderId: order.id,
+  licenseKey: extractLicenseKey(order.id),
+  title: order.title,
+  category: 'Umum',
+  format: order.assetFormat,
+  sizeLabel: order.sizeLabel,
+  creator: order.creator,
+  description: order.description,
+  modelUrl: '',
+  itemPrice: priceValue(order.amount),
+  serviceFee: 2000,
+  total: priceValue(order.amount) + 2000,
+  paymentMethod: order.payment,
+  purchasedAt: DateTime.now(),
+);

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -9,8 +11,10 @@ import 'package:_3dmarket/core/data/uploaded_assets.dart';
 import 'package:_3dmarket/core/utils/blob_url.dart';
 import 'package:_3dmarket/core/utils/model_source.dart';
 import 'package:_3dmarket/features/admin/catalog/data/admin_catalog_repository.dart';
+import 'package:_3dmarket/features/admin/categories/data/admin_categories_repository.dart';
 import 'package:_3dmarket/features/admin/shared/admin_store.dart';
 import 'package:_3dmarket/features/admin/shared/admin_widgets.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Membuka formulir unggah/ubah aset lalu menyimpan hasilnya ke [store].
 Future<void> openUploadAssetScreen(
@@ -95,11 +99,12 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
   late final TextEditingController _descCtrl;
   final _tagCtrl = TextEditingController();
 
-  final _tags = <String>['rigged', 'blender4', 'cyberpunk', 'udim-4k'];
+  final _tags = <String>[];
 
   String? _modelName;
   int? _modelSize;
   String? _modelUrl;
+  Uint8List? _modelBytes;
 
   late bool _publish;
   String _format = '.glb';
@@ -109,6 +114,13 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
 
   bool get _isEdit => widget.asset != null;
   String get _modelPreview => _modelUrl ?? widget.asset?.modelPath ?? f14Model;
+  List<String> get _activeCategories {
+    final active = AdminCategories.instance.items
+        .where((c) => c.active)
+        .map((c) => c.name)
+        .toList();
+    return active.isNotEmpty ? active : adminAssetCategories;
+  }
 
   @override
   void initState() {
@@ -119,23 +131,40 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
       text: asset == null ? '89.000' : asset.price.replaceAll('Rp ', ''),
     );
     _quadsCtrl = TextEditingController(
-      text: asset?.meta.split('Â·').last.trim() ?? '48.200 Quads',
+      text: asset?.quads.isNotEmpty == true
+          ? asset!.quads
+          : (asset?.meta.split('·').last.trim() ?? '48.200 Quads'),
     );
-    _descCtrl = TextEditingController(
-      text: asset == null
-          ? ''
-          : '${asset.title} siap pakai untuk cinematic maupun game engine. '
-                'Topologi bersih, UV unwrapped, dan tekstur PBR resolusi tinggi.',
+    _descCtrl = TextEditingController(text: asset?.description ?? '');
+    _tags.addAll(
+      asset?.tags.isNotEmpty == true
+          ? asset!.tags
+          : ['rigged', 'blender4', 'cyberpunk', 'udim-4k'],
     );
+    if (asset != null) {
+      if (asset.dcc.isNotEmpty) _dcc = asset.dcc;
+      if (asset.texture.isNotEmpty) _texture = asset.texture;
+    }
     _publish = asset?.active ?? false;
     _format = asset?.format ?? '.glb';
     _category = asset == null
-        ? adminAssetCategories.first
-        : (adminAssetCategories.firstWhere(
+        ? _activeCategories.first
+        : (_activeCategories.firstWhere(
             (c) => asset.meta.startsWith(c),
-            orElse: () => adminAssetCategories.first,
+            orElse: () => _activeCategories.first,
           ));
-    _modelName = asset?.title.toLowerCase().replaceAll(' ', '_');
+    _modelName = asset?.fileName.isNotEmpty == true
+        ? asset!.fileName
+        : asset?.title.toLowerCase().replaceAll(' ', '_');
+    AdminCategories.instance.load().then((_) {
+      if (!mounted) return;
+      setState(() {
+        if (!_activeCategories.contains(_category) &&
+            _activeCategories.isNotEmpty) {
+          _category = _activeCategories.first;
+        }
+      });
+    });
   }
 
   @override
@@ -179,6 +208,7 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
 
     setState(() {
       _modelUrl = url;
+      _modelBytes = bytes;
       _modelName = file.name;
       _modelSize = file.size;
       _format = '.glb';
@@ -203,23 +233,6 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
     if (_modelSize == null) return '32.4 MB';
     final mb = _modelSize! / (1024 * 1024);
     return '${mb.toStringAsFixed(1)} MB';
-  }
-
-  AdminAsset _buildAsset({required bool publish}) {
-    return AdminAsset(
-      title: _titleCtrl.text.trim(),
-      sales: widget.asset?.sales ?? '0x terjual',
-      rating: widget.asset?.rating ?? 'Baru',
-      price: _priceCtrl.text.trim().isEmpty
-          ? 'Gratis'
-          : 'Rp ${_priceCtrl.text.trim()}',
-      format: _format,
-      meta: '$_category Â· $_sizeLabel Â· ${_quadsCtrl.text.trim()}',
-      free: _priceCtrl.text.trim().isEmpty,
-      active: publish,
-      imageUrl: widget.asset?.imageUrl,
-      modelPath: _modelPreview,
-    );
   }
 
   /// Membentuk entri katalog pembeli dari data formulir. Hanya dibuat bila
@@ -247,7 +260,7 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
     );
   }
 
-  void _save({required bool publish}) {
+  Future<void> _save({required bool publish}) async {
     if (_titleCtrl.text.trim().isEmpty) {
       _snack('Judul model wajib diisi.');
       return;
@@ -256,7 +269,43 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
       _snack('Pilih berkas .glb terlebih dahulu.');
       return;
     }
-    final asset = _buildAsset(publish: publish);
+    String? remoteModelUrl;
+    if (_modelBytes != null) {
+      try {
+        remoteModelUrl = await SupabaseService.instance.uploadAssetFile(
+          bytes: _modelBytes!,
+          fileName: _modelName ?? '${_titleCtrl.text.trim()}.glb',
+          folder: 'models',
+          contentType: 'model/gltf-binary',
+        );
+      } catch (e) {
+        _snack('Gagal unggah berkas 3D ke Storage: $e');
+      }
+    }
+
+    final asset = AdminAsset(
+      title: _titleCtrl.text.trim(),
+      sales: widget.asset?.sales ?? '0x terjual',
+      rating: widget.asset?.rating ?? 'Baru',
+      price: _priceCtrl.text.trim().isEmpty
+          ? 'Gratis'
+          : 'Rp ${_priceCtrl.text.trim()}',
+      format: _format,
+      meta: '$_category · $_sizeLabel · ${_quadsCtrl.text.trim()}',
+      free: _priceCtrl.text.trim().isEmpty,
+      active: publish,
+      imageUrl: widget.asset?.imageUrl,
+      modelPath: remoteModelUrl ?? _modelPreview,
+      description: _descCtrl.text.trim(),
+      quads: _quadsCtrl.text.trim(),
+      dcc: _dcc,
+      texture: _texture,
+      tags: List<String>.of(_tags),
+      sizeLabel: _sizeLabel,
+      fileName: _modelName ?? '${_titleCtrl.text.trim()}.glb',
+    );
+
+    if (!mounted) return;
     Navigator.pop(
       context,
       UploadResult.saved(
@@ -808,7 +857,9 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
           const SizedBox(height: 12),
           _label('Kategori Kurasi'),
           DropdownButtonFormField<String>(
-            initialValue: _category,
+            initialValue: _activeCategories.contains(_category)
+                ? _category
+                : _activeCategories.first,
             isExpanded: true,
             style: const TextStyle(fontSize: 12.5, color: AppColors.onSurface),
             dropdownColor: AppColors.surfaceContainerLowest,
@@ -818,7 +869,7 @@ class _UploadAssetScreenState extends State<UploadAssetScreen> {
               color: AppColors.outline,
             ),
             decoration: _inputDecoration(null),
-            items: adminAssetCategories
+            items: _activeCategories
                 .map(
                   (c) => DropdownMenuItem(
                     value: c,

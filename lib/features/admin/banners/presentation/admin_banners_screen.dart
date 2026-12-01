@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/features/admin/banners/data/admin_banners_repository.dart';
 import 'package:_3dmarket/features/admin/shared/admin_widgets.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Pengelola banner & promosi carousel beranda.
 ///
@@ -16,7 +21,7 @@ class AdminBannersScreen extends StatefulWidget {
 }
 
 class _AdminBannersScreenState extends State<AdminBannersScreen> {
-  static const _maxActive = 3;
+  // Jumlah banner aktif tidak dibatasi.
 
   final _banners = AdminBanners.instance;
 
@@ -319,7 +324,7 @@ class _AdminBannersScreenState extends State<AdminBannersScreen> {
                         const Spacer(),
                         AdminToggleSwitch(
                           value: banner.active,
-                          onChanged: (value) => _toggle(banner, value),
+                          onChanged: (value) => unawaited(_toggle(banner, value)),
                         ),
                       ],
                     ),
@@ -601,24 +606,26 @@ class _AdminBannersScreenState extends State<AdminBannersScreen> {
 
   // ─── Aksi ─────────────────────────────────────────────────────────────
 
-  void _toggle(AdminBanner banner, bool value) {
-    if (value && !banner.active && _activeCount >= _maxActive) {
-      adminSnack(
-        context,
-        'Slot tayang penuh (maks. $_maxActive banner). '
-        'Nonaktifkan satu banner terlebih dahulu.',
-      );
-      return;
-    }
+  Future<void> _toggle(AdminBanner banner, bool value) async {
     banner.active = value;
     if (value) banner.scheduled = false;
     _banners.notifyChanged();
-    adminSnack(
-      context,
-      value
-          ? '${banner.title} tayang di carousel beranda.'
-          : '${banner.title} disembunyikan dari carousel.',
-    );
+
+    final msg = value
+        ? '${banner.title} tayang di carousel beranda.'
+        : '${banner.title} disembunyikan dari carousel.';
+
+    if (banner.id != null) {
+      try {
+        await SupabaseService.instance.updateBanner(banner.id!, {
+          'active': value,
+          'scheduled': value ? false : banner.scheduled,
+        });
+      } catch (_) {
+        // Gagal sinkronisasi database ditelan: UI sudah berubah lokal.
+      }
+    }
+    adminSnack(context, msg);
   }
 
   void _sync() {
@@ -672,20 +679,30 @@ class _AdminBannersScreenState extends State<AdminBannersScreen> {
   }
 
   Future<void> _showBannerDialog({AdminBanner? existing}) async {
-    print('DEBUG: _showBannerDialog called');
+    // Pilihan onboarding mengikuti banner yang sudah ada, plus satu slot baru
+    // sehingga jumlah banner onboarding aktif tidak terkunci di tiga.
+    final highestOnboarding = _banners.items.fold<int>(0, (max, banner) {
+      final target = banner.target.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+      final match = RegExp(r'^onboarding(\d+)$').firstMatch(target);
+      final number = int.tryParse(match?.group(1) ?? '') ?? 0;
+      return number > max ? number : max;
+    });
+    final targetChoices = [
+      'Beranda',
+      for (var i = 1; i <= highestOnboarding + 1; i++) 'Onboarding $i',
+    ];
     final titleController = TextEditingController(text: existing?.title ?? '');
-    final targetController = TextEditingController(text: existing?.target ?? '');
+    var selectedTarget = targetChoices.contains(existing?.target)
+        ? existing!.target
+        : targetChoices.first;
     final periodController = TextEditingController(
       text: existing?.dateRange ?? '',
     );
     final formKey = GlobalKey<FormState>();
     var active = existing?.active ?? false;
     String? imageUrl = existing?.imageUrl;
-
-    final images = [
-      for (final banner in demoAdminBanners)
-        if (banner.imageUrl != null) banner.imageUrl!,
-    ];
+    Uint8List? pickedBytes;
+    String? pickedName;
 
     final saved = await showGeneralDialog<bool>(
       context: context,
@@ -716,59 +733,129 @@ class _AdminBannersScreenState extends State<AdminBannersScreen> {
                           : null,
                     ),
                     const SizedBox(height: 10),
-                    TextFormField(
-                      controller: targetController,
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedTarget,
                       decoration: const InputDecoration(
-                        labelText: 'Target tautan',
-                        hintText: '/kategori/karakter-rigging',
+                        labelText: 'Target penempatan',
                       ),
-                      validator: (value) {
-                        final target = value?.trim() ?? '';
-                        if (target.isEmpty) return 'Target tautan wajib diisi.';
-                        if (target.contains(' ')) {
-                          return 'Target tautan tidak boleh berisi spasi.';
+                      items: targetChoices
+                          .map(
+                            (t) => DropdownMenuItem(value: t, child: Text(t)),
+                          )
+                          .toList(),
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => selectedTarget = value);
                         }
-                        return null;
                       },
                     ),
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: periodController,
+                      readOnly: true,
                       decoration: const InputDecoration(
                         labelText: 'Periode tayang',
-                        hintText: '01 Nov – 30 Nov 2026',
+                        hintText: 'Pilih tanggal mulai – selesai',
+                        suffixIcon: Icon(Icons.calendar_today_outlined, size: 18),
                       ),
+                      onTap: () async {
+                        final now = DateTime.now();
+                        final picked = await showDateRangePicker(
+                          context: dialogContext,
+                          firstDate: DateTime(now.year - 1),
+                          lastDate: DateTime(now.year + 3),
+                          initialDateRange: DateTimeRange(
+                            start: now,
+                            end: now.add(const Duration(days: 30)),
+                          ),
+                        );
+                        if (picked != null) {
+                          const months = [
+                            'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+                            'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+                          ];
+                          String fmt(DateTime d) =>
+                              '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]} ${d.year}';
+                          setDialogState(() {
+                            periodController.text =
+                                '${fmt(picked.start)} – ${fmt(picked.end)}';
+                          });
+                        }
+                      },
                       validator: (value) => value == null || value.trim().isEmpty
                           ? 'Periode tayang wajib diisi.'
                           : null,
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      'Gambar banner',
+                      'Foto banner',
                       style: TextStyle(fontSize: 11, color: AppColors.secondary),
                     ),
                     const SizedBox(height: 6),
-                    SizedBox(
-                      height: 52,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          _imageChoice(
-                            null,
-                            imageUrl == null,
-                            (value) => setDialogState(() => imageUrl = value),
-                          ),
-                          const SizedBox(width: 6),
-                          for (final image in images) ...[
-                            _imageChoice(
-                              image,
-                              imageUrl == image,
-                              (value) => setDialogState(() => imageUrl = value),
+                    Row(
+                      children: [
+                        if (pickedBytes != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.memory(
+                              pickedBytes!,
+                              width: 88,
+                              height: 52,
+                              fit: BoxFit.cover,
                             ),
-                            const SizedBox(width: 6),
-                          ],
-                        ],
-                      ),
+                          )
+                        else if (imageUrl != null && imageUrl!.isNotEmpty)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.network(
+                              imageUrl!,
+                              width: 88,
+                              height: 52,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Container(
+                                width: 88,
+                                height: 52,
+                                color: AppColors.surfaceContainerLow,
+                                child: const Icon(Icons.broken_image_outlined),
+                              ),
+                            ),
+                          )
+                        else
+                          Container(
+                            width: 88,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(
+                              Icons.image_outlined,
+                              color: AppColors.outline,
+                            ),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final res = await FilePicker.platform.pickFiles(
+                                type: FileType.image,
+                                withData: true,
+                              );
+                              final file = res?.files.single;
+                              if (file == null || file.bytes == null) return;
+                              setDialogState(() {
+                                pickedBytes = file.bytes;
+                                pickedName = file.name;
+                              });
+                            },
+                            icon: const Icon(Icons.upload_file_outlined, size: 18),
+                            label: Text(
+                              pickedName ?? 'Upload Foto Banner',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -811,23 +898,26 @@ class _AdminBannersScreenState extends State<AdminBannersScreen> {
     );
 
     final title = titleController.text.trim();
-    var target = targetController.text.trim();
+    final target = selectedTarget;
     final period = periodController.text.trim();
-    titleController.dispose();
-    targetController.dispose();
-    periodController.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      titleController.dispose();
+      periodController.dispose();
+    });
     if (saved != true || !mounted || title.isEmpty) return;
 
-    if (target.isEmpty) target = '/';
-    if (!target.startsWith('/')) target = '/$target';
-
-    if (active && _activeCount >= _maxActive && existing?.active != true) {
-      adminSnack(
-        context,
-        'Slot tayang penuh (maks. $_maxActive banner). '
-        'Banner disimpan sebagai draft.',
-      );
-      active = false;
+    if (pickedBytes != null) {
+      try {
+        imageUrl = await SupabaseService.instance.uploadAssetFile(
+          bytes: pickedBytes!,
+          fileName: pickedName ?? 'banner.png',
+          bucket: 'assets',
+          folder: 'banners',
+          contentType: 'image/png',
+        );
+      } catch (e) {
+        if (mounted) adminSnack(context, 'Gagal upload foto banner: $e');
+      }
     }
 
     if (existing == null) {
@@ -849,7 +939,7 @@ class _AdminBannersScreenState extends State<AdminBannersScreen> {
         ..imageUrl = imageUrl
         ..active = active
         ..scheduled = active ? false : existing.scheduled;
-      _banners.notifyChanged();
+      _banners.updateBanner(existing);
     }
     adminSnack(
       context,

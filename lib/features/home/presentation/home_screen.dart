@@ -5,11 +5,13 @@ import 'package:model_viewer_plus/model_viewer_plus.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/core/navigation/main_tab.dart';
 import 'package:_3dmarket/core/data/asset_catalog.dart';
+import 'package:_3dmarket/core/data/purchase_store.dart';
 import 'package:_3dmarket/core/data/uploaded_assets.dart';
 import 'package:_3dmarket/core/utils/model_source.dart';
 import 'package:_3dmarket/core/widgets/asset_card.dart';
 import 'package:_3dmarket/core/widgets/buyer_app_bar.dart';
 import 'package:_3dmarket/core/widgets/favorite_button.dart';
+import 'package:_3dmarket/core/widgets/horizontal_drag_scroll.dart';
 import 'package:_3dmarket/app/router.dart';
 import 'package:_3dmarket/features/admin/categories/data/admin_categories_repository.dart';
 import 'package:_3dmarket/features/admin/banners/data/admin_banners_repository.dart';
@@ -33,6 +35,9 @@ class _HomeScreenState extends State<HomeScreen> {
     UploadedAssets.instance.addListener(_onUploadsChanged);
     AdminCategories.instance.addListener(_onStoreChanged);
     AdminBanners.instance.addListener(_onStoreChanged);
+    AdminBanners.instance.load();
+    // Muat kepemilikan agar tombol "Beli" berganti ke "Lihat Aset Saya".
+    PurchaseStore.hydrate();
   }
 
   void _onUploadsChanged() => _loadCatalog();
@@ -132,7 +137,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildPromoBanner(BuildContext context) {
-    final banners = AdminBanners.instance.active;
+    final banners = AdminBanners.instance.active
+        .where((b) => b.target == 'Beranda')
+        .toList();
     if (banners.isEmpty) return const SizedBox.shrink();
 
     return SizedBox(
@@ -174,7 +181,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     top: 14,
                     left: 14,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.tertiaryFixed,
                         borderRadius: BorderRadius.circular(20),
@@ -226,7 +236,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         if (banner.note.isNotEmpty)
                           Text(
                             banner.note,
-                            style: const TextStyle(fontSize: 12, color: Colors.white70),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white70,
+                            ),
                           ),
                         const SizedBox(height: 12),
                         Row(
@@ -240,8 +253,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                             ElevatedButton(
-                              onPressed: () =>
-                                  context.push(AppRouter.detail),
+                              onPressed: () => context.push(AppRouter.detail),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: AppColors.primary,
                                 foregroundColor: Colors.white,
@@ -267,75 +279,90 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildCategories(BuildContext context) {
     final categories = AdminCategories.instance.active;
+    final totalModels = categories.fold<int>(
+      0,
+      (sum, category) => sum + category.modelCount,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 12, 12),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
+              Container(
+                width: 3,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
                 'KATEGORI ARSIP',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
+                  letterSpacing: 0.6,
                   color: AppColors.secondary,
                 ),
               ),
-              Text(
-                'Indeks Penuh',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.bold,
+              const Spacer(),
+              InkWell(
+                onTap: () => context.go(AppRouter.explore),
+                borderRadius: BorderRadius.circular(999),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Indeks Penuh',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.primary,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      SizedBox(width: 4),
+                      Icon(
+                        Icons.arrow_forward_ios,
+                        size: 10,
+                        color: AppColors.primary,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        SizedBox(
-          height: 40,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: categories.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  child: ChoiceChip(
-                    label: const Text('Semua'),
-                    selected: true,
-                    onSelected: (val) {},
-                    selectedColor: AppColors.primary,
-                    labelStyle: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    backgroundColor: AppColors.surfaceContainerHigh,
-                  ),
-                );
-              }
-              final cat = categories[index - 1];
-              return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  label: Text(cat.name),
+        HorizontalDragScroll(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(
+            children: [
+              _ArchiveChip(
+                icon: Icons.grid_view_rounded,
+                label: 'Semua',
+                count: totalModels,
+                selected: true,
+                onTap: () => context.go(AppRouter.explore),
+              ),
+              for (final category in categories) ...[
+                const SizedBox(width: 10),
+                _ArchiveChip(
+                  icon: category.icon,
+                  label: category.name,
+                  count: category.modelCount,
                   selected: false,
-                  onSelected: (val) {},
-                  selectedColor: AppColors.primary,
-                  labelStyle: const TextStyle(
-                    color: AppColors.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                  backgroundColor: AppColors.surfaceContainerHigh,
+                  onTap: () => context.go(AppRouter.explore),
                 ),
-              );
-            },
+              ],
+            ],
           ),
         ),
+        const SizedBox(height: 4),
       ],
     );
   }
@@ -348,12 +375,12 @@ class _HomeScreenState extends State<HomeScreen> {
           (asset) => AssetCard(
             title: asset.title,
             price: asset.price,
-            imageUrl: asset.assetKey,
+            imageUrl: asset.previewUrl,
             rating: asset.rating,
             downloads: asset.downloads,
             format: asset.format,
             isFree: asset.isFree,
-            modelPath: asset.assetKey,
+            modelPath: asset.modelSource,
             category: asset.subtitle,
             asset: asset,
             onTap: () => context.push(AppRouter.detail, extra: asset),
@@ -378,39 +405,55 @@ class _HomeScreenState extends State<HomeScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Pilihan Kurator Utama',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  Text(
-                    'Model pilihan dengan topologi bersih dan material Cycles.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.onSurfaceVariant,
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pilihan Kurator Utama',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                ],
+                    Text(
+                      'Model pilihan dengan topologi bersih dan material Cycles.',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Row(
                 children: [
                   _scrollBtn(Icons.chevron_left, () => scrollBy(-296)),
                   const SizedBox(width: 6),
                   _scrollBtn(Icons.chevron_right, () => scrollBy(296)),
                   const SizedBox(width: 10),
-                  const Icon(Icons.verified, color: AppColors.tertiary, size: 20),
+                  const Icon(
+                    Icons.verified,
+                    color: AppColors.tertiary,
+                    size: 20,
+                  ),
                 ],
               ),
             ],
           ),
         ),
         SizedBox(
-          height: 300,
-          child: _dragCarousel(_scrollController, kuratorAssets.map<Widget>((a) => _HoverCard(child: a)).toList()),
+          height: 340,
+          child: _dragCarousel(
+            _scrollController,
+            kuratorAssets.map<Widget>((a) => _HoverCard(child: a)).toList(),
+          ),
         ),
       ],
     );
@@ -439,15 +482,22 @@ class _HomeScreenState extends State<HomeScreen> {
       cursor: SystemMouseCursors.grab,
       child: Listener(
         onPointerDown: (event) {
-          if (event.kind == PointerDeviceKind.mouse && event.buttons == kPrimaryButton) {
+          if (event.kind == PointerDeviceKind.mouse &&
+              event.buttons == kPrimaryButton) {
             pointerStart = event.position.dx;
             scrollStart = controller.offset;
           }
         },
         onPointerMove: (event) {
-          if (event.kind == PointerDeviceKind.mouse && event.buttons == kPrimaryButton) {
+          if (event.kind == PointerDeviceKind.mouse &&
+              event.buttons == kPrimaryButton) {
             final max = controller.position.maxScrollExtent;
-            controller.jumpTo((scrollStart - (event.position.dx - pointerStart)).clamp(0.0, max));
+            controller.jumpTo(
+              (scrollStart - (event.position.dx - pointerStart)).clamp(
+                0.0,
+                max,
+              ),
+            );
           }
         },
         child: SingleChildScrollView(
@@ -475,23 +525,31 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Aset Rilis Terbaru',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  Text(
-                    'Ditambahkan minggu ini untuk kebutuhan produksi terkini.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.onSurfaceVariant,
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Aset Rilis Terbaru',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                ],
+                    Text(
+                      'Ditambahkan minggu ini untuk kebutuhan produksi terkini.',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               TextButton(
                 onPressed: () => MainTab.open(context, MainTab.explore),
@@ -549,7 +607,9 @@ class _HomeScreenState extends State<HomeScreen> {
           borderRadius: BorderRadius.circular(12),
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05), blurRadius: 4),
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 4,
+            ),
           ],
         ),
         child: Column(
@@ -576,6 +636,22 @@ class _HomeScreenState extends State<HomeScreen> {
                               debugLogging: false,
                               relatedCss:
                                   'model-viewer{--poster-color:transparent;}',
+                            ),
+                          )
+                        : asset.previewUrl.isNotEmpty
+                        ? Image.network(
+                            asset.previewUrl,
+                            height: double.infinity,
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Container(
+                              color: AppColors.surfaceContainerLow,
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.image,
+                                size: 34,
+                                color: AppColors.outline,
+                              ),
                             ),
                           )
                         : Image.asset(
@@ -626,7 +702,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
-                          color: isFree ? AppColors.tertiary : AppColors.primary,
+                          color: isFree
+                              ? AppColors.tertiary
+                              : AppColors.primary,
                         ),
                       ),
                       Container(
@@ -723,6 +801,114 @@ class _HoverCard extends StatefulWidget {
   State<_HoverCard> createState() => _HoverCardState();
 }
 
+/// Badge kategori arsip: ikon berwarna, nama kategori, dan jumlah model.
+/// Versi terpilih memakai gradien biru dengan bayangan lembut.
+class _ArchiveChip extends StatelessWidget {
+  const _ArchiveChip({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = selected ? AppColors.onPrimary : AppColors.onSurface;
+    final secondary = selected ? Colors.white70 : AppColors.onSurfaceVariant;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.fromLTRB(10, 9, 16, 9),
+        decoration: BoxDecoration(
+          gradient: selected
+              ? const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [AppColors.primary, Color(0xFF2259BF)],
+                )
+              : null,
+          color: selected ? null : AppColors.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selected
+                ? Colors.white.withValues(alpha: 0.14)
+                : AppColors.outline.withValues(alpha: 0.16),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: selected
+                  ? AppColors.primary.withValues(alpha: 0.28)
+                  : Colors.black.withValues(alpha: 0.03),
+              blurRadius: selected ? 14 : 6,
+              offset: Offset(0, selected ? 6 : 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: selected
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : AppColors.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(
+                icon,
+                size: 18,
+                color: selected ? AppColors.onPrimary : AppColors.primary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.15,
+                    color: foreground,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$count model',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                    height: 1.15,
+                    color: secondary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _HoverCardState extends State<_HoverCard> {
   bool _hovered = false;
 
@@ -740,6 +926,3 @@ class _HoverCardState extends State<_HoverCard> {
     );
   }
 }
-
-
-

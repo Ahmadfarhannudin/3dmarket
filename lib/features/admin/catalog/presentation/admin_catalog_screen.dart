@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
 
 import 'package:_3dmarket/core/constants/app_colors.dart';
@@ -19,6 +19,12 @@ class AdminCatalogScreen extends StatefulWidget {
 }
 
 class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
+  @override
+  void initState() {
+    super.initState();
+    widget.store.loadAssets();
+  }
+
   String _assetQuery = '';
   String _assetFilter = 'Semua';
 
@@ -34,6 +40,7 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
       builder: (context, _) => _catalogTab(),
     );
   }
+
   Widget _catalogTab() {
     final filtered = _assets.where((a) {
       final matchesQuery = a.title.toLowerCase().contains(
@@ -96,14 +103,22 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
                     value: '${_assets.length}',
                     highlight: true,
                   ),
-                  const VerticalDivider(width: 1, thickness: 1, color: Color(0x2E737784)),
+                  const VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: Color(0x2E737784),
+                  ),
                   _metricCell(
                     label: 'Bulan Ini',
                     value: 'Rp 14.8M',
                     highlight: false,
                     accent: AppColors.tertiary,
                   ),
-                  const VerticalDivider(width: 1, thickness: 1, color: Color(0x2E737784)),
+                  const VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: Color(0x2E737784),
+                  ),
                   _metricCell(
                     label: 'Tingkat Retensi',
                     value: '99.2%',
@@ -155,13 +170,14 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
                   ),
                   const SizedBox(width: 6),
                   _statusChip(
-                    label: 'Dipublikasikan (${_assets.where((a)=>a.active).length})',
+                    label:
+                        'Dipublikasikan (${_assets.where((a) => a.active).length})',
                     active: _assetFilter == 'Aktif',
                     onTap: () => setState(() => _assetFilter = 'Aktif'),
                   ),
                   const SizedBox(width: 6),
                   _statusChip(
-                    label: 'Draft (${_assets.where((a)=>!a.active).length})',
+                    label: 'Draft (${_assets.where((a) => !a.active).length})',
                     active: _assetFilter == 'Draft',
                     onTap: () => setState(() => _assetFilter = 'Draft'),
                   ),
@@ -176,78 +192,27 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
             ),
             const SizedBox(height: 10),
             // Secondary filter row
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(8),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final filters = [
+                  _catalogFilter(
+                    label: 'Urutkan:',
+                    value: 'Terbaru Ditambahkan',
+                    icon: Icons.expand_more,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        'Urutkan:',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.secondary,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Text(
-                        'Terbaru Ditambahkan',
-                        style: TextStyle(
-                          fontFamily: 'Public Sans',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.onSurface,
-                        ),
-                      ),
-                      const Icon(
-                        Icons.expand_more,
-                        size: 16,
-                        color: AppColors.secondary,
-                      ),
-                    ],
+                  _catalogFilter(
+                    label: 'Kategori:',
+                    value: 'Semua Kategori',
+                    icon: Icons.tune,
                   ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        'Kategori:',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.secondary,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Text(
-                        'Semua Kategori',
-                        style: TextStyle(
-                          fontFamily: 'Public Sans',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.onSurface,
-                        ),
-                      ),
-                      const Icon(
-                        Icons.tune,
-                        size: 16,
-                        color: AppColors.secondary,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ];
+                if (constraints.maxWidth < 430) {
+                  return Wrap(spacing: 8, runSpacing: 8, children: filters);
+                }
+                return Row(
+                  children: [filters.first, const Spacer(), filters.last],
+                );
+              },
             ),
             const SizedBox(height: 14),
             // Asset cards
@@ -307,7 +272,10 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
                         ),
                         const SizedBox(height: 4),
                         GestureDetector(
-                          onTap: () => adminSnack(context, 'Pergi ke halaman inspeksi file.'),
+                          onTap: () => adminSnack(
+                            context,
+                            'Pergi ke halaman inspeksi file.',
+                          ),
                           child: const Row(
                             children: [
                               Text(
@@ -358,6 +326,45 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
 
   final TextEditingController _searchCtrl = TextEditingController();
 
+  Widget _catalogFilter({
+    required String label,
+    required String value,
+    required IconData icon,
+  }) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 210),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11, color: AppColors.secondary),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: 'Public Sans',
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.onSurface,
+              ),
+            ),
+          ),
+          Icon(icon, size: 16, color: AppColors.secondary),
+        ],
+      ),
+    );
+  }
+
   Widget _metricCell({
     required String label,
     required String value,
@@ -391,7 +398,9 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
                 fontFamily: 'Noto Serif',
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
-                color: highlight ? AppColors.primary : (accent ?? AppColors.onSurface),
+                color: highlight
+                    ? AppColors.primary
+                    : (accent ?? AppColors.onSurface),
               ),
               textAlign: TextAlign.center,
             ),
@@ -602,7 +611,8 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
                           value: asset.active,
                           onChanged: (v) {
                             setState(() => asset.active = v);
-                            adminSnack(context, 
+                            adminSnack(
+                              context,
                               asset.active
                                   ? '${asset.title} dipublikasikan.'
                                   : '${asset.title} dipindah ke draft.',
@@ -672,7 +682,11 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
                   child: const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.view_in_ar, size: 16, color: AppColors.primary),
+                      Icon(
+                        Icons.view_in_ar,
+                        size: 16,
+                        color: AppColors.primary,
+                      ),
                       SizedBox(width: 5),
                       Text(
                         'Preview 3D',
@@ -723,9 +737,7 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
           Positioned.fill(
             child: Material(
               color: Colors.transparent,
-              child: InkWell(
-                onTap: () => _preview3d(asset),
-              ),
+              child: InkWell(onTap: () => _preview3d(asset)),
             ),
           ),
         ],
@@ -737,11 +749,8 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
         fit: BoxFit.cover,
         width: 96,
         height: 96,
-        errorBuilder: (_, _, _) => const Icon(
-          Icons.view_in_ar,
-          size: 30,
-          color: AppColors.outline,
-        ),
+        errorBuilder: (_, _, _) =>
+            const Icon(Icons.view_in_ar, size: 30, color: AppColors.outline),
       );
     }
     return const Icon(Icons.view_in_ar, size: 30, color: AppColors.outline);
@@ -926,9 +935,4 @@ class _AdminCatalogScreenState extends State<AdminCatalogScreen> {
       ),
     );
   }
-
 }
-
-
-
-

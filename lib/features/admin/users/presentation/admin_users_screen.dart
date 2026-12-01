@@ -4,12 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/features/admin/shared/admin_widgets.dart';
 import 'package:_3dmarket/features/admin/users/data/admin_users_repository.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Direktori pengguna & kreator studio admin.
 ///
 /// Mendukung pencarian, penyaringan per jenis akun, persetujuan calon kreator,
-/// pemblokiran akun, pengaturan hak akses, pengiriman pesan, dan ekspor log
-/// audit ke clipboard sebagai CSV.
+/// pemblokiran akun, pengaturan hak akses, dan ekspor log audit ke clipboard
+/// sebagai CSV.
 class AdminUsersScreen extends StatefulWidget {
   const AdminUsersScreen({super.key});
 
@@ -26,10 +27,194 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     'Suspended',
   ];
 
-  final _users = [...demoAdminUsers];
+  final _users = <AdminUser>[];
   final _search = TextEditingController();
   String _filter = 'Semua';
   String _sort = 'Nama A–Z';
+  bool _loading = true;
+  String? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUsers();
+  }
+
+  /// Memuat direktori pengguna langsung dari database.
+  ///
+  /// Profil menjadi sumber utama; jumlah transaksi/omzet dan aset kreator
+  /// diagregasi dari tabel `orders`/`assets` agar angka di kartu sama dengan
+  /// isi database.
+  Future<void> _loadUsers() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final profiles = await SupabaseService.instance.getAllUsers();
+      final orders = await SupabaseService.instance.getAllOrders();
+      final assets = await SupabaseService.instance.getAllAssets();
+
+      final ordersByUser = <String, List<Map<String, dynamic>>>{};
+      for (final order in orders) {
+        final userId = order['user_id']?.toString() ?? '';
+        if (userId.isEmpty) continue;
+        ordersByUser.putIfAbsent(userId, () => []).add(order);
+      }
+
+      final assetsByCreator = <String, List<Map<String, dynamic>>>{};
+      for (final asset in assets) {
+        final creator = (asset['creator']?.toString() ?? '').trim().toLowerCase();
+        if (creator.isEmpty) continue;
+        assetsByCreator.putIfAbsent(creator, () => []).add(asset);
+      }
+
+      final mapped = <AdminUser>[];
+      for (final row in profiles) {
+        final id = row['id']?.toString() ?? '';
+        final email = row['email']?.toString() ?? '';
+        final dbRole = (row['role']?.toString() ?? 'buyer').toLowerCase();
+        final blocked = row['blocked'] == true;
+        final name = row['name']?.toString().trim().isNotEmpty == true
+            ? row['name'].toString()
+            : (email.isEmpty ? 'Pengguna' : email);
+        final studio = row['studio']?.toString() ?? '';
+
+        final userOrders = ordersByUser[id] ?? const [];
+        var revenue = 0;
+        for (final order in userOrders) {
+          if (order['status']?.toString() == 'paid') {
+            revenue += (order['total'] as num?)?.toInt() ?? 0;
+          }
+        }
+
+        final creatorAssets = <Map<String, dynamic>>[
+          ...?assetsByCreator[name.toLowerCase()],
+          if (studio.isNotEmpty) ...?assetsByCreator[studio.toLowerCase()],
+        ];
+        double rating = 0;
+        if (creatorAssets.isNotEmpty) {
+          final totalRating = creatorAssets.fold<double>(
+            0,
+            (sum, asset) => sum + ((asset['rating'] as num?)?.toDouble() ?? 0),
+          );
+          rating = totalRating / creatorAssets.length;
+        }
+
+        final createdAt = _parseDate(row['created_at']);
+        final updatedAt = _parseDate(row['updated_at']);
+        final joinedValue = row['joined']?.toString() ?? '';
+
+        mapped.add(AdminUser(
+          id: id,
+          name: name,
+          email: email,
+          avatarUrl: row['avatar_url']?.toString() ?? '',
+          kind: blocked
+              ? AdminUserKind.suspended
+              : switch (dbRole) {
+                  'creator' => AdminUserKind.creator,
+                  'admin' => AdminUserKind.admin,
+                  _ => AdminUserKind.buyer,
+                },
+          role: blocked ? 'Suspended' : _roleLabel(dbRole),
+          dbRole: dbRole,
+          assets: creatorAssets.length,
+          revenue: _compactRupiah(revenue),
+          rating: rating,
+          transactions: userOrders.length,
+          joined: _joinedLabel(joinedValue, createdAt),
+          permission: dbRole == 'admin' ? 'Hak Akses Penuh (Root)' : '',
+          lastActive: updatedAt == null
+              ? '—'
+              : 'Diperbarui ${_shortDate(updatedAt)}',
+          reason: blocked ? 'Akun diblokir oleh kurator studio.' : '',
+          blockedAt: blocked && updatedAt != null ? _shortDate(updatedAt) : '',
+          studio: studio,
+          createdAt: createdAt,
+          orders: userOrders,
+        ));
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _users
+          ..clear()
+          ..addAll(mapped);
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = 'Gagal memuat data pengguna dari database.';
+        _loading = false;
+      });
+    }
+  }
+
+  static DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    return DateTime.tryParse(value.toString());
+  }
+
+  static String _roleLabel(String role) => switch (role) {
+        'admin' => 'Super Admin',
+        'creator' => 'Kreator Terverifikasi',
+        _ => 'Pembeli',
+      };
+
+  static const _monthShort = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+
+  static String _joinedLabel(String raw, DateTime? createdAt) {
+    final date = _parseDate(raw) ?? createdAt;
+    if (date == null) return '';
+    return 'Sejak ${_monthShort[date.month - 1]} ${date.year}';
+  }
+
+  static String _shortDate(DateTime date) =>
+      '${date.day} ${_monthShort[date.month - 1]} ${date.year}';
+
+  static String _compactRupiah(int value) {
+    if (value <= 0) return 'Rp 0';
+    if (value >= 1000000000) {
+      return 'Rp ${(value / 1000000000).toStringAsFixed(1).replaceAll('.', ',')} M';
+    }
+    if (value >= 1000000) {
+      return 'Rp ${(value / 1000000).toStringAsFixed(1).replaceAll('.', ',')} Jt';
+    }
+    if (value >= 1000) {
+      return 'Rp ${(value / 1000).toStringAsFixed(0)} Rb';
+    }
+    return 'Rp $value';
+  }
+
+  Future<void> _syncUser(AdminUser user, {bool? blocked, String? role}) async {
+    final id = user.id;
+    if (id == null) return;
+    try {
+      if (role != null) {
+        await SupabaseService.instance.updateUserRole(id, role);
+      }
+      if (blocked != null) {
+        await SupabaseService.instance.blockUser(id, blocked);
+      }
+    } catch (_) {}
+  }
 
   int get _applicants =>
       _users.where((u) => u.kind == AdminUserKind.applicant).length;
@@ -62,6 +247,14 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         );
         break;
       case 'Terbaru':
+        items.sort((a, b) {
+          final aDate = a.createdAt;
+          final bDate = b.createdAt;
+          if (aDate == null && bDate == null) return 0;
+          if (aDate == null) return 1;
+          if (bDate == null) return -1;
+          return bDate.compareTo(aDate);
+        });
         break;
       default:
         items.sort((a, b) => a.name.compareTo(b.name));
@@ -123,7 +316,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         Text.rich(
           TextSpan(
             children: [
-              const TextSpan(text: '1.420 akun terdaftar • '),
+              TextSpan(text: '${_users.length} akun terdaftar • '),
               TextSpan(
                 text: '$_applicants permohonan baru',
                 style: const TextStyle(
@@ -135,6 +328,40 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           ),
           style: const TextStyle(fontSize: 11.5, color: AppColors.secondary),
         ),
+        if (_loadError != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.errorContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  size: 16,
+                  color: AppColors.onErrorContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _loadError!,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.onErrorContainer,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _loadUsers,
+                  child: const Text('Coba lagi'),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (_applicants > 0) ...[
           const SizedBox(height: 14),
           _applicantBanner(),
@@ -181,7 +408,12 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        if (items.isEmpty)
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (items.isEmpty)
           const AdminEmptyState(
             icon: Icons.person_search_outlined,
             message: 'Tidak ada pengguna yang cocok dengan pencarian.',
@@ -799,27 +1031,6 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                   style: TextStyle(fontSize: 10.5),
                 ),
               ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: () => _kirimPesan(user),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  backgroundColor: AppColors.surfaceContainerLow,
-                  side: BorderSide(
-                    color: AppColors.outline.withValues(alpha: 0.18),
-                  ),
-                  minimumSize: const Size(0, 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                ),
-                icon: const Icon(Icons.mail_outline, size: 13),
-                label: const Text(
-                  'Kirim Pesan',
-                  style: TextStyle(fontSize: 10.5),
-                ),
-              ),
             ],
           ),
         ],
@@ -1103,27 +1314,35 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
       user.reason = 'Diblokir manual oleh kurator studio.';
       user.blockedAt = _today();
     });
+    _syncUser(user, blocked: true);
     adminSnack(context, 'Akun ${user.name} diblokir.');
   }
 
   Future<void> _bukaBlokir(AdminUser user) async {
     setState(() {
-      user.kind = AdminUserKind.buyer;
-      user.role = 'Pembeli';
+      user.kind = switch (user.dbRole) {
+        'admin' => AdminUserKind.admin,
+        'creator' => AdminUserKind.creator,
+        _ => AdminUserKind.buyer,
+      };
+      user.role = _roleLabel(user.dbRole);
       user.reason = '';
       user.blockedAt = '';
     });
+    _syncUser(user, blocked: false);
     adminSnack(context, 'Blokir ${user.name} dibuka.');
   }
 
   Future<void> _setujui(AdminUser user) async {
     setState(() {
       user.kind = AdminUserKind.creator;
-      user.role = 'Kreator Terverifikasi';
+      user.dbRole = 'creator';
+      user.role = _roleLabel('creator');
       user.assets = 0;
       user.revenue = 'Rp 0';
       user.rating = 0;
     });
+    _syncUser(user, role: 'creator');
     adminSnack(context, '${user.name} kini kreator terverifikasi.');
   }
 
@@ -1152,8 +1371,10 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     if (confirmed != true || !mounted) return;
     setState(() {
       user.kind = AdminUserKind.buyer;
-      user.role = 'Pembeli';
+      user.dbRole = 'buyer';
+      user.role = _roleLabel('buyer');
     });
+    _syncUser(user, role: 'buyer');
     adminSnack(context, 'Pengajuan ${user.name} ditolak.');
   }
 
@@ -1263,11 +1484,6 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
   }
 
   Future<void> _detailTransaksi(AdminUser user) async {
-    final orders = [
-      ('Cyberpunk Arm (Standard)', '10 Nov 2026', 'Rp 91.000'),
-      ('Tactical Exo Helmet', '04 Nov 2026', 'Rp 75.000'),
-      ('Mech Vanguard-X', '28 Okt 2026', 'Rp 149.000'),
-    ];
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -1275,114 +1491,110 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Transaksi — ${user.name}',
-                style: const TextStyle(
-                  fontFamily: 'Noto Serif',
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${user.transactions} transaksi lisensi tercatat.',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  color: AppColors.secondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              for (final order in orders)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              order.$1,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              order.$2,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: AppColors.secondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        order.$3,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ],
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheetContext).size.height * 0.7,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Transaksi — ${user.name}',
+                  style: const TextStyle(
+                    fontFamily: 'Noto Serif',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  '${user.orders.length} transaksi lisensi tercatat.',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.secondary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (user.orders.isEmpty)
+                  const Text(
+                    'Belum ada transaksi untuk pengguna ini.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.secondary,
+                    ),
+                  )
+                else
+                  for (final order in user.orders)
+                    _orderTile(order),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Future<void> _kirimPesan(AdminUser user) async {
-    final controller = TextEditingController();
-    final sent = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Kirim pesan ke ${user.name}'),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Tulis pesan untuk pengguna...',
-            border: OutlineInputBorder(),
+  Widget _orderTile(Map<String, dynamic> order) {
+    final items = (order['order_items'] as List?) ?? const [];
+    final titles = items
+        .map((item) => (item as Map)['title']?.toString() ?? '')
+        .where((title) => title.isNotEmpty)
+        .join(', ');
+    final createdAt = _parseDate(order['created_at']);
+    final status = order['status']?.toString() ?? 'pending';
+    final total = (order['total'] as num?)?.toInt() ?? 0;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titles.isEmpty
+                      ? 'Pesanan ${order['order_id'] ?? ''}'
+                      : titles,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${order['order_id'] ?? '—'} • '
+                  '${createdAt == null ? '—' : _shortDate(createdAt)} • '
+                  '${status == 'paid' ? 'Lunas' : status == 'pending' ? 'Menunggu' : 'Dibatalkan'}',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: AppColors.secondary,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Batal'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Kirim'),
+          const SizedBox(width: 8),
+          Text(
+            _compactRupiah(total),
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppColors.primary,
+            ),
           ),
         ],
       ),
-    );
-    final message = controller.text.trim();
-    controller.dispose();
-    if (sent != true || !mounted) return;
-    adminSnack(
-      context,
-      message.isEmpty
-          ? 'Pesan kosong dibatalkan.'
-          : 'Pesan terkirim ke ${user.email}.',
     );
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/core/navigation/main_tab.dart';
+import 'package:_3dmarket/features/auth/domain/auth_session.dart';
 import 'package:_3dmarket/core/widgets/bottom_nav.dart';
 import 'package:_3dmarket/features/home/presentation/home_screen.dart';
 import 'package:_3dmarket/features/explore/presentation/explore_screen.dart';
@@ -36,6 +37,10 @@ class _MainScreenState extends State<MainScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialIndex != _currentIndex) {
       _currentIndex = widget.initialIndex;
+      // Navigasi bisa datang dari luar bottom nav (mis. badge kategori di
+      // beranda memakai context.go). Samakan penanda tab global agar tap
+      // berikutnya pada bottom nav tetap memicu perpindahan.
+      MainTab.index.value = widget.initialIndex;
     }
   }
 
@@ -44,22 +49,36 @@ class _MainScreenState extends State<MainScreen> {
     final index = MainTab.index.value;
     if (index != _currentIndex) {
       setState(() => _currentIndex = index);
+    }
+    // Selalu selaraskan URL dengan tab aktif, termasuk saat posisi notifier
+    // sudah sama tetapi rute tertinggal karena navigasi dari luar bottom nav.
+    final target = _locationFor(_currentIndex);
+    if (GoRouterState.of(context).matchedLocation != target) {
+      context.go(target);
+    }
+  }
 
-      // Sync URL with tab selection
-      switch (index) {
-        case 0:
-          context.go(AppRouter.main);
-          break;
-        case 1:
-          context.go(AppRouter.explore);
-          break;
-        case 2:
-          context.go(AppRouter.myAssets);
-          break;
-        case 3:
-          context.go(AppRouter.profile);
-          break;
-      }
+  static String _locationFor(int index) => switch (index) {
+    MainTab.explore => AppRouter.explore,
+    MainTab.myAssets => AppRouter.myAssets,
+    MainTab.profile => AppRouter.profile,
+    _ => AppRouter.main,
+  };
+
+  void _selectTab(int index) {
+    // Tamu yang menekan menu Profil langsung diarahkan ke halaman login.
+    if (index == MainTab.profile && !AuthSession.instance.isLoggedIn) {
+      context.go(AppRouter.login);
+      return;
+    }
+    if (MainTab.index.value != index) {
+      MainTab.index.value = index;
+      return;
+    }
+    // Tab sudah ditandai aktif: pastikan rutenya benar-benar tab tersebut.
+    final target = _locationFor(index);
+    if (GoRouterState.of(context).matchedLocation != target) {
+      context.go(target);
     }
   }
 
@@ -86,7 +105,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
       bottomNavigationBar: BottomNavBar(
         currentIndex: _currentIndex,
-        onTap: (i) => MainTab.index.value = i,
+        onTap: _selectTab,
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/app/router.dart';
+import 'package:_3dmarket/features/admin/banners/data/admin_banners_repository.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -13,10 +14,74 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final _controller = PageController();
   int _page = 0;
+  int _bannerTick = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    AdminBanners.instance.addListener(_onBanners);
+    AdminBanners.instance.load();
+  }
+
+  void _onBanners() {
+    if (!mounted) return;
+    setState(() {
+      _bannerTick++;
+      if (_page >= _pages.length) _page = _pages.length - 1;
+    });
+  }
+
+  /// Banner onboarding aktif dari database, urut sesuai `sort_order`.
+  ///
+  /// Jumlah tidak dibatasi. Bila admin belum punya banner onboarding aktif,
+  /// tiga halaman bawaan tetap dipakai.
+  static List<AdminBanner> get _onboardingBanners =>
+      AdminBanners.instance.active
+          .where((b) => _isOnboardingTarget(b.target))
+          .toList(growable: false);
+
+  static bool _isOnboardingTarget(String raw) {
+    final target = raw.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    return target.startsWith('onboarding') || RegExp(r'^\d+$').hasMatch(target);
+  }
+
+  /// Halaman yang ditampilkan. Satu halaman per banner onboarding aktif,
+  /// sehingga jumlah halaman mengikuti jumlah banner tanpa batas tiga.
+  static List<_OnboardingPage> get _pages {
+    final banners = _onboardingBanners;
+    if (banners.isEmpty) return _defaultPages;
+    return [
+      for (var i = 0; i < banners.length; i++)
+        _pageForBanner(banners[i], i, banners.length),
+    ];
+  }
+
+  /// Ambil teks halaman bawaan berdasarkan nomor target ("Onboarding 4" →
+  /// halaman ke-4). Nomor di luar 1–3 memakai teks halaman terakhir.
+  static _OnboardingPage _pageForBanner(
+    AdminBanner banner,
+    int index,
+    int total,
+  ) {
+    final digits = RegExp(r'\d+').firstMatch(banner.target)?.group(0);
+    final number = int.tryParse(digits ?? '') ?? index + 1;
+    final base = _defaultPages[(number - 1).clamp(0, _defaultPages.length - 1)];
+    final isLast = index == total - 1;
+    return _OnboardingPage(
+      headline: base.headline,
+      body: base.body,
+      heroKicker: base.heroKicker,
+      heroTitle: banner.title.trim().isEmpty ? base.heroTitle : banner.title,
+      heroMeta: base.heroMeta,
+      catalog: base.catalog,
+      ctaLabel: isLast ? 'Mulai Jelajahi Aset' : 'Lanjut',
+      values: base.values,
+    );
+  }
 
   static const _heroImage = 'assets/images/onboarding_hero.png';
 
-  static const _pages = [
+  static const _defaultPages = [
     _OnboardingPage(
       headline: 'Kurasi Aset 3D Standar Industri Blender',
       body:
@@ -123,6 +188,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   void dispose() {
+    AdminBanners.instance.removeListener(_onBanners);
     _controller.dispose();
     super.dispose();
   }
@@ -163,6 +229,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   page: _pages[i],
                   index: i,
                   total: _pages.length,
+                  bannerTick: _bannerTick,
                 ),
               ),
             ),
@@ -298,11 +365,13 @@ class _OnboardingPageView extends StatelessWidget {
     required this.page,
     required this.index,
     required this.total,
+    required this.bannerTick,
   });
 
   final _OnboardingPage page;
   final int index;
   final int total;
+  final int bannerTick;
 
   @override
   Widget build(BuildContext context) {
@@ -335,7 +404,7 @@ class _OnboardingPageView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          _HeroCard(page: page),
+          _HeroCard(page: page, pageIndex: index, bannerTick: bannerTick),
           const SizedBox(height: 20),
           for (final value in page.values) ...[
             _ValueCard(value: value),
@@ -391,9 +460,37 @@ class _ArchiveBadge extends StatelessWidget {
 /* -------------------------------------------------------------------------- */
 
 class _HeroCard extends StatelessWidget {
-  const _HeroCard({required this.page});
+  const _HeroCard({
+    required this.page,
+    required this.pageIndex,
+    required this.bannerTick,
+  });
 
   final _OnboardingPage page;
+  final int pageIndex;
+  final int bannerTick;
+
+  /// Banner untuk halaman ini. Bila admin punya banner onboarding aktif,
+  /// halaman ke-N memakai banner ke-N (urutan `sort_order`), jadi jumlah
+  /// halaman sama dengan jumlah banner. Tanpa banner aktif, dicari berdasarkan
+  /// target agar tetap tampil di tiga halaman bawaan.
+  AdminBanner? _bannerForPage(int pageIndex) {
+    final banners = _OnboardingScreenState._onboardingBanners;
+    if (banners.isNotEmpty) {
+      if (pageIndex < 0 || pageIndex >= banners.length) return null;
+      final banner = banners[pageIndex];
+      return (banner.imageUrl ?? '').trim().isEmpty ? null : banner;
+    }
+
+    final wanted = 'onboarding${pageIndex + 1}';
+    final number = '${pageIndex + 1}';
+    for (final banner in AdminBanners.instance.active) {
+      if ((banner.imageUrl ?? '').trim().isEmpty) continue;
+      final target = banner.target.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+      if (target == wanted || target == number) return banner;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -417,10 +514,27 @@ class _HeroCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.asset(
-                  _OnboardingScreenState._heroImage,
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0, -0.15),
+                Builder(
+                  builder: (context) {
+                    final banner = _bannerForPage(pageIndex);
+                    final image = banner?.imageUrl;
+                    Widget fallbackImage() => Image.asset(
+                      _OnboardingScreenState._heroImage,
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, -0.15),
+                    );
+
+                    if (image != null && bannerTick >= 0) {
+                      return Image.network(
+                        image,
+                        key: ValueKey(image),
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(0, -0.15),
+                        errorBuilder: (_, _, _) => fallbackImage(),
+                      );
+                    }
+                    return fallbackImage();
+                  },
                 ),
                 const DecoratedBox(
                   decoration: BoxDecoration(
@@ -604,10 +718,7 @@ class _ReadyPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: const [
-          Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: _PulseDot(),
-          ),
+          Padding(padding: EdgeInsets.only(top: 4), child: _PulseDot()),
           SizedBox(width: 6),
           Flexible(
             child: Text(

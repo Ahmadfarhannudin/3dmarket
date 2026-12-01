@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/core/data/purchase_store.dart';
+import 'package:_3dmarket/core/utils/download_file.dart';
 import 'package:_3dmarket/core/utils/model_source.dart';
 import 'package:_3dmarket/core/widgets/buyer_app_bar.dart';
 
@@ -20,6 +21,7 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
   void initState() {
     super.initState();
     PurchaseStore.instance.addListener(_onPurchasesChanged);
+    PurchaseStore.hydrate();
   }
 
   @override
@@ -30,84 +32,61 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
 
   void _onPurchasesChanged() => setState(() {});
 
-  static const _baseAssets = <_MyAsset>[
-    _MyAsset(
-      title: 'Cyberpunk Cybernetic Arm Rigged',
-      size: '48.6 MB',
-      format: '.blend, .glb',
-      image:
-          'https://lh3.googleusercontent.com/aida-public/AB6AXuBn7CiEtaV9snGX3LtBMXVpd8S4R0_0lNpYQj4DNR3uTTbBjZ79a_nYW96Wm0sNTD5u5QK636XtiOmlIWI7Iby-KaRPN4YgXBOFpRHq5SG8j_yZzMk69IIBaVSiRF1aswlh92iQFv0aYD2l1NgZ-5EreB0cOFJ2LnbJsFY9h4J87OQL1so0IMVGOw-b3BblnzsILQroWBtM6xjH-DyswIFhCzBY5CqIVIO_eiXLeYI',
-      license: 'Lisensi Komersial Terverifikasi',
-      badge: 'v2.1 Updated',
-      canOptions: true,
-      free: false,
-    ),
-    _MyAsset(
-      title: 'Chronograph Horology Masterpiece',
-      size: '82.0 MB',
-      format: '.blend, .glb',
-      image:
-          'https://lh3.googleusercontent.com/aida-public/AB6AXuC9LXGENDfI5y4ruOU7bhLIrfsg5LrKEH7BpxPwLCaQJt1MULYJHniLJCV3v_LdaZmyhJPRMV17DYsQghasGcNLO8RBW480IVG7PZPgVYNjaU1R0G4Ypt6xuYaFhtdFORrFbuh2GLz40Xi-H2O4XnnmEouCXuYLQ52h4CeCT665pjIfrsLeUPoEafXR3A5rf0PsJi-FieOwXaS6e2F8tlWm2o1RdpO4X-syRje6mZE',
-      license: 'Lisensi Standar',
-      canLicense: true,
-      free: false,
-    ),
-    _MyAsset(
-      title: 'Medieval Fortress Gate',
-      size: '45.0 MB',
-      format: '.blend, .fbx',
-      image:
-          'https://lh3.googleusercontent.com/aida-public/AB6AXuAwFnT65feGe9t-pA2U10_kTUkIA__VAn28o_CGLVFgFZC5dDvV6m2fbi9wXfuUEIerDxMlMOOCrmPiJDYEJWQKCfO8N5Ns9YznrZCUkwN4M-SWfFTmO4qSdJoWg9rCdBDbYPecwD5P_WxuZtyDYcplbSKhPzSefyczi0XrH-roSiBizMMtPMikZGwjaXJtgGpOo5yha0sWqMmP0RBmcCJg166badJjdOofuAfTEn0',
-      license: 'Lisensi Standar',
-      free: false,
-    ),
-    _MyAsset(
-      title: 'Stylized Weapon Arsenal',
-      size: '12.1 MB',
-      format: '.blend, .fbx',
-      image:
-          'https://lh3.googleusercontent.com/aida-public/AB6AXuAcpqqeFDh9LCZIhmV_So7o9mzV37DXTGwgOji2eLZw1Gzxnt5ySKJC3-YIg3V2SvZP407dRfQv21jDONd6uz5DEzjYrYoNrdPp72nTKXtW_9i4a1NiCdCMYaB55wgeMo15hrA1l8hRtBHP2VvgRDZTj-vUQSmJRDUuvVAQ996jDKj4Q9pbTgFbGIuIFfhHJVH3X0ZVc0HWkw19E97uBs7yh6wgj5FnVOYB2RkSO_s',
-      license: 'Aset Gratis',
-      free: true,
-    ),
-  ];
-
   List<_MyAsset> get _allAssets {
-    final purchased = PurchaseStore.instance.items.map((p) => _MyAsset(
-          title: p.title,
-          size: p.sizeLabel,
-          format: p.format,
-          image: p.modelUrl, // Use modelUrl for 3D preview
-          license: p.itemPrice == 0
-              ? 'Aset Gratis'
-              : 'Lisensi Komersial Terverifikasi',
-          badge: 'Baru Dibeli',
-          canOptions: true,
-          free: p.itemPrice == 0,
-          isRealModel: true,
-        ));
-    return [...purchased, ..._baseAssets];
+    return PurchaseStore.instance.items
+        .map(
+          (p) => _MyAsset(
+            title: p.title,
+            size: p.sizeLabel,
+            format: p.format,
+            image: p.modelUrl,
+            license: p.itemPrice == 0
+                ? 'Aset Gratis'
+                : 'Lisensi Komersial Terverifikasi',
+            badge: p.hasUpdate ? 'Versi baru' : 'Dimiliki',
+            orderId: p.orderId,
+            hasUpdate: p.hasUpdate,
+            canOptions: true,
+            free: p.itemPrice == 0,
+            isRealModel: p.modelUrl.isNotEmpty,
+          ),
+        )
+        .toList();
   }
 
   List<_MyAsset> get _filtered => _allAssets.where((a) {
-        final q = _query.toLowerCase();
-        final matchesQuery = a.title.toLowerCase().contains(q);
-        final matchesFilter = switch (_filter) {
-          'Dibeli' => !a.free,
-          'Gratis' => a.free,
-          _ => true,
-        };
-        return matchesQuery && matchesFilter;
-      }).toList();
+    final q = _query.toLowerCase();
+    final matchesQuery = a.title.toLowerCase().contains(q);
+    final matchesFilter = switch (_filter) {
+      'Dibeli' => !a.free,
+      'Gratis' => a.free,
+      _ => true,
+    };
+    return matchesQuery && matchesFilter;
+  }).toList();
 
   String get _tabLabelSemua => 'Semua (${_allAssets.length})';
-  String get _tabLabelDibeli => 'Dibeli (${_allAssets.where((a) => !a.free).length})';
-  String get _tabLabelGratis => 'Gratis (${_allAssets.where((a) => a.free).length})';
+  String get _tabLabelDibeli =>
+      'Dibeli (${_allAssets.where((a) => !a.free).length})';
+  String get _tabLabelGratis =>
+      'Gratis (${_allAssets.where((a) => a.free).length})';
 
   void _toast(String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _applyAssetUpdate(String orderId) async {
+    await PurchaseStore.instance.applyAssetUpdate(orderId);
+    if (!mounted) return;
+    _toast('Aset diperbarui ke versi terbaru.');
+  }
+
+  Future<void> _keepAssetVersion(String orderId) async {
+    await PurchaseStore.instance.keepAssetVersion(orderId);
+    if (!mounted) return;
+    _toast('Tetap memakai model yang Anda miliki.');
   }
 
   @override
@@ -156,10 +135,7 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
           ),
           const Text(
             'Koleksi aset 3D & lisensi yang Anda miliki',
-            style: TextStyle(
-              fontSize: 13,
-              color: AppColors.onSurfaceVariant,
-            ),
+            style: TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant),
           ),
           const SizedBox(height: 20),
           _storageCard(),
@@ -348,10 +324,12 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
                     style: TextStyle(
                       fontFamily: 'Public Sans',
                       fontSize: 11,
-                      fontWeight:
-                          _filter == t.$1 ? FontWeight.w600 : FontWeight.w500,
-                      color:
-                          _filter == t.$1 ? AppColors.primary : AppColors.secondary,
+                      fontWeight: _filter == t.$1
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: _filter == t.$1
+                          ? AppColors.primary
+                          : AppColors.secondary,
                     ),
                   ),
                 ),
@@ -388,11 +366,17 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (asset.license == 'Aset Gratis')
-                      _licenseBadge(asset.license, const Color(0xFFFFF4D6),
-                          const Color(0xFF8A5300))
+                      _licenseBadge(
+                        asset.license,
+                        const Color(0xFFFFF4D6),
+                        const Color(0xFF8A5300),
+                      )
                     else
-                      _licenseBadge(asset.license, const Color(0xFFF9E37A),
-                          const Color(0xFF211B00)),
+                      _licenseBadge(
+                        asset.license,
+                        const Color(0xFFF9E37A),
+                        const Color(0xFF211B00),
+                      ),
                     const SizedBox(height: 6),
                     if (asset.badge != null) ...[
                       Container(
@@ -429,36 +413,72 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    _specRow(Icons.account_tree_outlined, 'Format: ${asset.format}'),
+                    _specRow(
+                      Icons.account_tree_outlined,
+                      'Format: ${asset.format}',
+                    ),
                     const SizedBox(height: 2),
-                    _specRow(Icons.inventory_2_outlined, 'Ukuran: ${asset.size}'),
+                    _specRow(
+                      Icons.inventory_2_outlined,
+                      'Ukuran: ${asset.size}',
+                    ),
                   ],
                 ),
               ),
             ],
           ),
+          if (asset.hasUpdate) ...[
+            const SizedBox(height: 12),
+            _updatePrompt(asset),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
                 child: SizedBox(
                   height: 42,
-                  child: TextButton.icon(
-                    onPressed: () => _toast('Arsip ${asset.title} sedang disiapkan...'),
+                  child: TextButton(
+                    onPressed: () async {
+                      final ext = asset.format.startsWith('.')
+                          ? asset.format
+                          : '.${asset.format}';
+                      final safeTitle = asset.title.toLowerCase().replaceAll(
+                        RegExp(r'[^a-z0-9]+'),
+                        '_',
+                      );
+                      final ok = await triggerModelDownload(
+                        asset.image,
+                        '$safeTitle$ext',
+                      );
+                      if (!ok && mounted) {
+                        _toast('URL file model tidak tersedia.');
+                      }
+                    },
                     style: TextButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: AppColors.onPrimary,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                     ),
-                    icon: const Icon(Icons.cloud_download_outlined, size: 17),
-                    label: Text(
-                      'Unduh .blend (${asset.size})',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.cloud_download_outlined, size: 17),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Unduh ${asset.format} (${asset.size})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -470,25 +490,32 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
                     child: SizedBox(
                       height: 42,
                       child: TextButton(
-                        onPressed: () => _toast('Opsi format alternatif dibuka.'),
+                        onPressed: () =>
+                            _toast('Opsi format alternatif dibuka.'),
                         style: TextButton.styleFrom(
                           backgroundColor: AppColors.surfaceContainer,
                           foregroundColor: AppColors.onSurface,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(8),
                           ),
                         ),
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Text(
-                              'Opsi File (.glb, Tekstur 4K)',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                            Flexible(
+                              child: Text(
+                                'Opsi File',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                            Icon(Icons.keyboard_arrow_down, size: 14),
+                            SizedBox(width: 2),
+                            Icon(Icons.keyboard_arrow_down, size: 15),
                           ],
                         ),
                       ),
@@ -504,7 +531,7 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
                         foregroundColor: AppColors.primary,
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.circular(8),
                         ),
                       ),
                       icon: const Icon(Icons.description_outlined, size: 16),
@@ -525,6 +552,89 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
     );
   }
 
+  Widget _updatePrompt(_MyAsset asset) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primaryFixed.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.system_update_alt, size: 17, color: AppColors.primary),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Versi terbaru tersedia. Model lama Anda tetap aman sampai '
+                  'memilih update.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.35,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 38,
+                  child: TextButton(
+                    onPressed: () => _applyAssetUpdate(asset.orderId),
+                    style: TextButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.onPrimary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    child: const Text(
+                      'Update ke Terbaru',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 38,
+                  child: TextButton(
+                    onPressed: () => _keepAssetVersion(asset.orderId),
+                    style: TextButton.styleFrom(
+                      backgroundColor: AppColors.surfaceContainerLowest,
+                      foregroundColor: AppColors.onSurface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    child: const Text(
+                      'Tetap Pakai Ini',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _thumbnail(_MyAsset asset) {
     final img = asset.image;
     return ClipRRect(
@@ -538,6 +648,9 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
             if (asset.isRealModel)
               IgnorePointer(
                 child: ModelViewer(
+                  // Key berubah saat model diganti agar WebView benar-benar
+                  // memuat ulang pratinjau, bukan mempertahankan model lama.
+                  key: ValueKey('my-asset-model-${asset.orderId}-$img'),
                   src: resolveModelSource(img),
                   backgroundColor: AppColors.surfaceContainer,
                   autoRotate: true,
@@ -563,7 +676,10 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
                 top: 5,
                 left: 5,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF6D5E00),
                     borderRadius: BorderRadius.circular(2),
@@ -627,13 +743,17 @@ class _MyAssetsScreenState extends State<MyAssetsScreen> {
       children: [
         Icon(icon, size: 12, color: AppColors.onSurfaceVariant),
         const SizedBox(width: 5),
-        Text(
-          text,
-          style: const TextStyle(
-            fontFamily: 'Public Sans',
-            fontSize: 10.5,
-            fontWeight: FontWeight.w500,
-            color: AppColors.onSurfaceVariant,
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: 'Public Sans',
+              fontSize: 10.5,
+              fontWeight: FontWeight.w500,
+              color: AppColors.onSurfaceVariant,
+            ),
           ),
         ),
       ],
@@ -734,6 +854,8 @@ class _MyAsset {
     required this.image,
     required this.license,
     this.badge,
+    this.orderId = '',
+    this.hasUpdate = false,
     this.canOptions = false,
     this.canLicense = false,
     required this.free,
@@ -746,6 +868,8 @@ class _MyAsset {
   final String image;
   final String license;
   final String? badge;
+  final String orderId;
+  final bool hasUpdate;
   final bool canOptions;
   final bool canLicense;
   final bool free;

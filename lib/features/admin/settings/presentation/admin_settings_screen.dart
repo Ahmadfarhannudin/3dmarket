@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 
 import 'package:_3dmarket/app/router.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
+import 'package:_3dmarket/features/admin/banners/data/admin_banners_repository.dart';
+import 'package:_3dmarket/features/admin/categories/data/admin_categories_repository.dart';
 import 'package:_3dmarket/features/admin/shared/admin_widgets.dart';
 import 'package:_3dmarket/features/auth/domain/auth_session.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Tab pengaturan operasional studio admin.
 class AdminSettingsScreen extends StatefulWidget {
@@ -18,6 +21,26 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
   bool _meshValidation = true;
   bool _autoSync = true;
   bool _maintenance = false;
+  int? _userCount;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCounts();
+  }
+
+  Future<void> _loadCounts() async {
+    await Future.wait([
+      AdminCategories.instance.load(),
+      AdminBanners.instance.load(),
+    ]);
+    try {
+      final users = await SupabaseService.instance.getAllUsers();
+      if (mounted) {
+        setState(() => _userCount = users.length);
+      }
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) => _settingsBody();
@@ -35,19 +58,23 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
           AdminSettingsRowData(
             icon: Icons.group_outlined,
             title: 'Kelola Pengguna & Kreator',
-            subtitle: '1.420 akun â€¢ 12 permohonan baru',
+            subtitle: _userCount == null
+                ? 'Memuat akun...'
+                : '$_userCount akun terdaftar',
             onTap: () => context.go(AppRouter.adminUsers),
           ),
           AdminSettingsRowData(
             icon: Icons.category_outlined,
             title: 'Kelola Kategori & Taksonomi',
-            subtitle: '8 kategori aktif',
+            subtitle:
+                '${AdminCategories.instance.items.where((c) => c.active).length} kategori aktif',
             onTap: () => context.go(AppRouter.adminCategories),
           ),
           AdminSettingsRowData(
             icon: Icons.view_carousel_outlined,
             title: 'Kelola Banner & Promosi',
-            subtitle: '3 banner aktif',
+            subtitle:
+                '${AdminBanners.instance.items.where((b) => b.active).length} banner aktif',
             onTap: () => context.go(AppRouter.adminBanners),
           ),
         ]),

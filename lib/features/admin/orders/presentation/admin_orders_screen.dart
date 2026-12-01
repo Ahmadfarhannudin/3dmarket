@@ -21,6 +21,12 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
   String _orderFilter = 'Semua';
 
   @override
+  void initState() {
+    super.initState();
+    widget.store.loadOrders();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.store,
@@ -30,12 +36,15 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
 
   Widget _body() {
     final filtered = widget.store.orders.where((o) {
+      final q = _orderQuery.toLowerCase();
       final matchesQuery =
-          o.title.toLowerCase().contains(_orderQuery.toLowerCase()) ||
-          o.id.toLowerCase().contains(_orderQuery.toLowerCase());
+          o.title.toLowerCase().contains(q) ||
+          o.id.toLowerCase().contains(q) ||
+          o.buyerName.toLowerCase().contains(q);
       final matchesFilter = switch (_orderFilter) {
         'Lunas' => o.status == AdminOrderStatus.paid,
         'Pending' => o.status == AdminOrderStatus.pending,
+        'Dibatalkan' => o.status == AdminOrderStatus.cancelled,
         _ => true,
       };
       return matchesQuery && matchesFilter;
@@ -44,30 +53,51 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        adminTabTitle('Kelola Pesanan', 'Distribusi lisensi', 'ORDER MANAGER'),
+        Row(
+          children: [
+            Expanded(
+              child: adminTabTitle(
+                'Kelola Pesanan',
+                'Distribusi lisensi',
+                'ORDER MANAGER',
+              ),
+            ),
+            IconButton(
+              tooltip: 'Muat ulang pesanan',
+              onPressed: () {
+                widget.store.loadOrders();
+                widget.store.loadStats();
+              },
+              icon: const Icon(Icons.refresh, color: AppColors.primary),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         AdminSearchField(
-          hint: 'Cari ID atau nama aset...',
+          hint: 'Cari ID, nama aset, atau pembeli...',
           onChanged: (v) => setState(() => _orderQuery = v),
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            for (final f in ['Semua', 'Lunas', 'Pending'])
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: AdminFilterChip(
-                  label: f,
-                  selected: _orderFilter == f,
-                  onTap: () => setState(() => _orderFilter = f),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final f in ['Semua', 'Lunas', 'Pending', 'Dibatalkan'])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: AdminFilterChip(
+                    label: f,
+                    selected: _orderFilter == f,
+                    onTap: () => setState(() => _orderFilter = f),
+                  ),
                 ),
+              const SizedBox(width: 8),
+              Text(
+                '${filtered.length} transaksi',
+                style: const TextStyle(fontSize: 10.5, color: AppColors.secondary),
               ),
-            const Spacer(),
-            Text(
-              '${filtered.length} transaksi',
-              style: const TextStyle(fontSize: 10.5, color: AppColors.secondary),
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         if (filtered.isEmpty)
@@ -100,6 +130,22 @@ class AdminOrderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final paid = order.status == AdminOrderStatus.paid;
+    final cancelled = order.status == AdminOrderStatus.cancelled;
+    final statusLabel = paid
+        ? 'Lunas'
+        : cancelled
+        ? 'Dibatalkan'
+        : 'Pending';
+    final badgeBg = paid
+        ? AppColors.primary.withValues(alpha: 0.10)
+        : cancelled
+        ? AppColors.error.withValues(alpha: 0.12)
+        : const Color(0xFFFFF7E1);
+    final badgeText = paid
+        ? AppColors.primary
+        : cancelled
+        ? AppColors.error
+        : const Color(0xFF8A5300);
 
     return Material(
       color: AppColors.surfaceContainerLowest,
@@ -117,13 +163,23 @@ class AdminOrderRow extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: paid
                       ? AppColors.primaryFixed
+                      : cancelled
+                      ? AppColors.error.withValues(alpha: 0.12)
                       : AppColors.surfaceContainerHigh,
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  paid ? Icons.receipt_long : Icons.hourglass_empty,
+                  paid
+                      ? Icons.receipt_long
+                      : cancelled
+                      ? Icons.cancel_outlined
+                      : Icons.hourglass_empty,
                   size: 18,
-                  color: paid ? AppColors.primary : AppColors.secondary,
+                  color: paid
+                      ? AppColors.primary
+                      : cancelled
+                      ? AppColors.error
+                      : AppColors.secondary,
                 ),
               ),
               const SizedBox(width: 10),
@@ -178,27 +234,25 @@ class AdminOrderRow extends StatelessWidget {
                             vertical: 1,
                           ),
                           decoration: BoxDecoration(
-                            color: paid
-                                ? AppColors.primary.withValues(alpha: 0.10)
-                                : AppColors.surfaceContainerHighest,
+                            color: badgeBg,
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
-                            paid ? 'Lunas' : 'Pending',
+                            statusLabel,
                             style: TextStyle(
                               fontFamily: 'Public Sans',
                               fontSize: 8.5,
                               fontWeight: FontWeight.w700,
-                              color: paid
-                                  ? AppColors.primary
-                                  : AppColors.secondary,
+                              color: badgeText,
                             ),
                           ),
                         ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            order.payment,
+                            order.buyerName.isNotEmpty
+                                ? '${order.buyerName} · ${order.payment}'
+                                : order.payment,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

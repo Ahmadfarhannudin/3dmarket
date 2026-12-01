@@ -16,6 +16,7 @@ import 'package:_3dmarket/features/wishlist/presentation/wishlist_screen.dart';
 import 'package:_3dmarket/features/profile/presentation/profile_screen.dart';
 import 'package:_3dmarket/features/checkout/presentation/checkout_screen.dart';
 import 'package:_3dmarket/features/checkout/presentation/payment_status_screen.dart';
+import 'package:_3dmarket/features/checkout/presentation/payment_webview_screen.dart';
 import 'package:_3dmarket/features/notifications/presentation/notifications_screen.dart';
 import 'package:_3dmarket/features/profile/presentation/transaction_history_screen.dart';
 import 'package:_3dmarket/features/profile/presentation/transaction_detail_screen.dart';
@@ -44,6 +45,7 @@ class AppRouter {
   static const profileTransactionHistory = '/profile/riwayat-transaksi';
   static const wishlist = profileWishlist;
   static const checkout = '/checkout';
+  static const paymentWebView = '/payment';
   static const paymentStatus = '/payment-status';
   static const notifications = '/notifications';
   static const transactionHistory = profileTransactionHistory;
@@ -147,6 +149,18 @@ final GoRouter router = GoRouter(
     if (isAdminArea) {
       if (!session.isLoggedIn) return AppRouter.login;
       if (!session.isAdmin) return AppRouter.main;
+    }
+
+    // Tamu yang membuka halaman profil (termasuk sub-rutenya) diarahkan
+    // langsung ke halaman login.
+    final isProfileArea =
+        location == AppRouter.profile ||
+        location.startsWith('${AppRouter.profile}/');
+    if (isProfileArea && !session.isLoggedIn) return AppRouter.login;
+
+    // Notifikasi adalah data akun, jadi tamu diarahkan ke login.
+    if (location == AppRouter.notifications && !session.isLoggedIn) {
+      return AppRouter.login;
     }
 
     // Sudah punya sesi: jangan kembali ke layar onboarding/login.
@@ -260,6 +274,14 @@ final GoRouter router = GoRouter(
       builder: (context, state) {
         final asset = state.extra as CatalogAsset?;
         return CheckoutScreen(asset: asset);
+      },
+    ),
+    GoRoute(
+      path: AppRouter.paymentWebView,
+      name: AppRouter.paymentWebView,
+      builder: (context, state) {
+        final args = state.extra as PaymentWebViewArgs?;
+        return PaymentWebViewScreen(args: args);
       },
     ),
     GoRoute(

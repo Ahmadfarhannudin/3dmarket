@@ -28,6 +28,15 @@ class AuthSession {
     _email = email;
   }
 
+  void syncFromSupabase({required String email, required String roleStr}) {
+    _email = email;
+    if (roleStr.toLowerCase() == 'admin') {
+      _role = UserRole.admin;
+    } else {
+      _role = UserRole.buyer;
+    }
+  }
+
   void signOut() {
     _role = null;
     _email = null;

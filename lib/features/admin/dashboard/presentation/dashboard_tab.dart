@@ -28,7 +28,16 @@ class _DashboardTabState extends State<DashboardTab> {
 
   List<AdminAsset> get _assets => widget.store.assets;
   List<AdminOrder> get _orders => widget.store.orders;
-  AdminPeriodMetrics get _metrics => adminPeriodData[_period]!;
+  AdminPeriodMetrics get _metrics =>
+      AdminPeriodMetrics.fromOrders(_orders, _period);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.loadAssets();
+    widget.store.loadOrders();
+    widget.store.loadStats();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,11 +55,45 @@ class _DashboardTabState extends State<DashboardTab> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        Row(
-          children: [
-            const AdminPill(label: 'Panel Kurator & Pusat Analitik', dot: true),
-            const SizedBox(width: 8),
-            const Text(
+        if (widget.store.dbStats != null) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final entry in widget.store.dbStats!.entries) ...[
+                  Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${entry.key.replaceAll('_', ' ')}: '
+                      '${entry.value}',
+                      style: const TextStyle(
+                        fontFamily: 'Public Sans',
+                        fontSize: 10,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: const [
+            AdminPill(label: 'Panel Kurator & Pusat Analitik', dot: true),
+            Text(
               'v4.2 Sync',
               style: TextStyle(
                 fontFamily: 'Public Sans',
@@ -158,7 +201,7 @@ class _DashboardTabState extends State<DashboardTab> {
                     ),
                     const SizedBox(width: 4),
                     const Text(
-                      'bln lalu',
+                      'periode ini',
                       style: TextStyle(
                         fontSize: 10,
                         color: AppColors.secondary,
@@ -276,8 +319,8 @@ class _DashboardTabState extends State<DashboardTab> {
         _chartCard(),
         const SizedBox(height: 18),
         AdminSectionTitle(
-          overline: 'Katalog Unggulan',
-          title: 'Aset Terlaris',
+          overline: 'Katalog Terbaru',
+          title: 'Aset Terbaru',
           trailing: 'Lihat Semua',
           onTrailing: () => context.go(AppRouter.adminCatalog),
         ),
@@ -290,10 +333,12 @@ class _DashboardTabState extends State<DashboardTab> {
         AdminSectionTitle(
           overline: 'Aktivitas Toko',
           title: 'Transaksi Lisensi Terbaru',
-          badge: '3 Baru',
+          badge: '${_orders.length} Transaksi',
+          trailing: 'Lihat Semua',
+          onTrailing: () => context.go(AppRouter.adminOrders),
         ),
         const SizedBox(height: 10),
-        for (final order in _orders) ...[
+        for (final order in _orders.take(5)) ...[
           AdminOrderRow(
             order: order,
             onTap: () => showAdminOrderSheet(
@@ -387,32 +432,40 @@ class _DashboardTabState extends State<DashboardTab> {
                   children: [
                     Row(
                       children: [
-                        const Text(
-                          'TREN PERFORMA',
-                          style: TextStyle(
-                            fontFamily: 'Public Sans',
-                            fontVariations: [FontVariation('wght', 700)],
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                            color: AppColors.primary,
+                        const Flexible(
+                          child: Text(
+                            'TREN PERFORMA',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Public Sans',
+                              fontVariations: [FontVariation('wght', 700)],
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.4,
+                              color: AppColors.primary,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceContainer,
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                          child: const Text(
-                            'Blender 4.2 Lead',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: AppColors.secondary,
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceContainer,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: const Text(
+                              'Blender 4.2 Lead',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 9,
+                                color: AppColors.secondary,
+                              ),
                             ),
                           ),
                         ),
@@ -445,9 +498,9 @@ class _DashboardTabState extends State<DashboardTab> {
                       color: AppColors.primary,
                     ),
                   ),
-                  const Text(
-                    'Akumulasi 30 Hari',
-                    style: TextStyle(
+                  Text(
+                    'Akumulasi $_period',
+                    style: const TextStyle(
                       fontFamily: 'Public Sans',
                       fontSize: 9.5,
                       color: AppColors.secondary,
@@ -593,7 +646,9 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   Widget _bestSellerRow(AdminAsset asset, int rank) {
-    final index = _assets.indexOf(asset);
+    final thumbUrl = (asset.imageUrl?.isNotEmpty ?? false)
+        ? asset.imageUrl
+        : null;
 
     return Material(
       color: AppColors.surfaceContainerLowest,
@@ -610,9 +665,8 @@ class _DashboardTabState extends State<DashboardTab> {
           child: Row(
             children: [
               AdminAssetThumb(
-                imageUrl: index >= 0
-                    ? adminAssetImages[index % adminAssetImages.length]
-                    : null,
+                imageUrl: thumbUrl,
+                modelUrl: asset.modelPath,
                 rank: rank,
                 rankHighlight: rank == 1,
               ),

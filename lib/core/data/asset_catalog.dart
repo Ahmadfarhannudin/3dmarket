@@ -1,12 +1,13 @@
-import 'package:flutter/services.dart' show AssetManifest, rootBundle;
+import 'package:_3dmarket/services/supabase_service.dart';
 
-import 'package:_3dmarket/core/data/uploaded_assets.dart';
-
-/// Satu entri model 3D yang dibaca langsung dari isi folder
-/// `assets/models/**` (via AssetManifest), bukan daftar hardcode.
+/// Satu entri model 3D yang dibaca dari tabel `assets` Supabase.
+///
+/// Katalog produk sepenuhnya memakai data database; model bawaan lokal
+/// (manifest asset seperti grumman f-14) tidak lagi dicampur ke daftar.
 class CatalogAsset {
   const CatalogAsset({
     required this.assetKey,
+    this.databaseId,
     required this.fileName,
     required this.title,
     required this.category,
@@ -15,24 +16,31 @@ class CatalogAsset {
     required this.price,
     required this.rating,
     required this.downloads,
-    this.creator = 'Obsidian X Lab',
+    this.creator = 'Studio 3DMarket',
     this.description = '',
     this.sizeLabel = '—',
+    this.quads = '',
+    this.dcc = '',
+    this.texture = '',
+    this.tags = const [],
     this.isUploaded = false,
+    this.previewUrl = '',
   });
 
-  /// Key asset Flutter, mis. `assets/models/characters/grumman_f-14_tomcat_fighter_jet.glb`.
-  ///
-  /// Untuk model hasil unggahan admin, nilainya berupa `blob:` URL sementara.
+  /// URL model 3D permanen (kolom `model_url`, hasil unggah ke Supabase
+  /// Storage). Jatuh ke id baris bila URL kosong, agar entri tetap unik.
   final String assetKey;
+
+  /// UUID baris `assets`, dipakai sebagai foreign key wishlist/order.
+  final String? databaseId;
 
   /// Nama file tanpa path, mis. `grumman_f-14_tomcat_fighter_jet.glb`.
   final String fileName;
 
-  /// Judul hasil humanisasi nama file, mis. `Grumman F 14 Tomcat Fighter Jet`.
+  /// Judul dari database.
   final String title;
 
-  /// Kategori dari nama subfolder (characters -> Karakter, dst).
+  /// Kategori dari database.
   final String category;
 
   /// Ekstensi file termasuk titik, mis. `.glb`.
@@ -49,128 +57,86 @@ class CatalogAsset {
   /// Deskripsi editorial dari formulir unggah admin (boleh kosong).
   final String description;
 
-  /// Ukuran berkas hasil unggah, mis. `32.4 MB`. Aset bawaan memakai `—`
-  /// karena ukurannya tidak dibaca dari manifest.
+  /// Ukuran berkas hasil unggah, mis. `32.4 MB`.
   final String sizeLabel;
+
+  /// Jumlah geometri dari database, mis. `24.500 quads`.
+  final String quads;
+
+  /// DCC / versi Blender dari database.
+  final String dcc;
+
+  /// Resolusi tekstur dari database.
+  final String texture;
+
+  /// Tag aset dari database.
+  final List<String> tags;
 
   /// True bila entri berasal dari unggahan admin pada sesi ini.
   final bool isUploaded;
 
-  String get subtitle => '$category • ${format.replaceAll('.', '').toUpperCase()}';
+  /// Foto preview (kolom `image_url`) yang diunggah admin ke storage.
+  /// Dipakai kartu saat preview 3D tidak tersedia.
+  final String previewUrl;
 
-  /// Preview 3D hanya tersedia untuk berkas `.glb`.
+  String get subtitle =>
+      '$category • ${format.replaceAll('.', '').toUpperCase()}';
+
+  /// URL model hanya valid bila berupa URL jaringan permanen,
+  /// bukan id baris database.
+  bool get hasModelUrl =>
+      assetKey.startsWith('http://') ||
+      assetKey.startsWith('https://') ||
+      assetKey.startsWith('blob:');
+
+  /// Preview 3D hanya tersedia untuk berkas `.glb` yang punya URL model.
   bool get hasModelPreview =>
-      isUploaded || fileName.toLowerCase().endsWith('.glb');
+      hasModelUrl && fileName.toLowerCase().endsWith('.glb');
+
+  /// URL model 3D untuk [ModelViewer]/download, null bila tidak ada.
+  String? get modelSource => hasModelUrl ? assetKey : null;
 }
 
-/// Membaca seluruh file model 3D di bawah `assets/models/` dari manifest
-/// asset Flutter, lalu menambahkan model hasil unggahan admin di sesi ini.
+/// Membaca daftar produk **hanya** dari tabel `assets` Supabase.
 class AssetCatalog {
   AssetCatalog._();
 
-  static const _supportedExtensions = ['.glb', '.gltf', '.obj', '.fbx'];
-  static const _basePrefix = 'assets/models/';
-
-  static List<CatalogAsset>? _baseCache;
-
   static Future<List<CatalogAsset>> load() async {
-    final base = await _loadBase();
-    final uploaded = UploadedAssets.instance.items.map(_fromUploaded).toList();
-    return <CatalogAsset>[...uploaded, ...base];
-  }
-
-  static Future<List<CatalogAsset>> _loadBase() async {
-    final cached = _baseCache;
-    if (cached != null) return cached;
-
+    List<CatalogAsset> remote = [];
     try {
-      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-      final keys = manifest
-          .listAssets()
-          .where((key) =>
-              key.startsWith(_basePrefix) &&
-              _supportedExtensions.any(
-                (ext) => key.toLowerCase().endsWith(ext),
-              ))
-          .toList()
-        ..sort();
-      _baseCache = keys.map(_fromAssetKey).toList(growable: false);
+      final dbAssets = await SupabaseService.instance.getAssets();
+      remote = dbAssets.map((row) {
+        final priceVal = (row['price'] as num?)?.toInt() ?? 0;
+        final isFree = row['is_free'] == true || priceVal == 0;
+        final modelUrl = row['model_url']?.toString() ?? '';
+        final imgUrl = row['image_url']?.toString() ?? '';
+        return CatalogAsset(
+          assetKey: modelUrl.isNotEmpty
+              ? modelUrl
+              : (row['id']?.toString() ?? ''),
+          databaseId: row['id']?.toString(),
+          fileName: row['file_name']?.toString() ?? '',
+          title: row['title']?.toString() ?? 'Tanpa Judul',
+          category: row['category']?.toString() ?? 'Umum',
+          format: row['format']?.toString() ?? '.glb',
+          isFree: isFree,
+          price: isFree ? 'GRATIS' : 'Rp ${priceVal ~/ 1000}.000',
+          rating: (row['rating'] as num?)?.toStringAsFixed(1) ?? '4.9',
+          downloads: row['downloads']?.toString() ?? '0',
+          creator: row['creator']?.toString() ?? 'Studio 3DMarket',
+          description: row['description']?.toString() ?? '',
+          sizeLabel: row['size_label']?.toString() ?? '—',
+          quads: row['quads']?.toString() ?? '',
+          dcc: row['dcc']?.toString() ?? '',
+          texture: row['texture']?.toString() ?? '',
+          tags: List<String>.from(row['tags'] ?? const []),
+          isUploaded: false,
+          previewUrl: imgUrl,
+        );
+      }).toList();
     } catch (_) {
-      // Manifest tidak bisa dibaca (mis. saat test) -> katalog kosong.
-      _baseCache = const [];
+      // Supabase offline or error
     }
-    return _baseCache!;
-  }
-
-  static CatalogAsset _fromUploaded(UploadedAsset asset) {
-    return CatalogAsset(
-      assetKey: asset.modelUrl,
-      fileName: asset.fileName,
-      title: asset.title,
-      category: asset.category,
-      format: asset.format,
-      isFree: asset.isFree,
-      price: asset.price,
-      rating: 'Baru',
-      downloads: '0',
-      creator: asset.creator,
-      description: asset.description,
-      sizeLabel: asset.sizeLabel,
-      isUploaded: true,
-    );
-  }
-
-  static CatalogAsset _fromAssetKey(String assetKey) {
-    final segments = assetKey.split('/');
-    final fileName = segments.last;
-    final dot = fileName.lastIndexOf('.');
-    final baseName = dot > 0 ? fileName.substring(0, dot) : fileName;
-    final format = dot > 0 ? fileName.substring(dot).toLowerCase() : '';
-    final folder = segments.length >= 3 ? segments[segments.length - 2] : '';
-
-    final hash = baseName.hashCode.abs();
-    final isFree = baseName.toLowerCase().contains('free') || hash % 4 == 0;
-    final priceInThousand = 45 + (hash % 9) * 20;
-
-    return CatalogAsset(
-      assetKey: assetKey,
-      fileName: fileName,
-      title: _humanize(baseName),
-      category: _categoryFromFolder(folder),
-      format: format,
-      isFree: isFree,
-      price: isFree ? 'GRATIS' : 'Rp $priceInThousand.000',
-      rating: (4.5 + (hash % 5) / 10).toStringAsFixed(1),
-      downloads: '${((hash % 90) + 10) * 10}',
-    );
-  }
-
-  static String _humanize(String baseName) {
-    final words = baseName
-        .replaceAll(RegExp(r'[_\-]+'), ' ')
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((word) => word.isNotEmpty);
-    return words.map((word) {
-      if (word.length <= 3 && word == word.toUpperCase()) return word;
-      return word[0].toUpperCase() + word.substring(1);
-    }).join(' ');
-  }
-
-  static String _categoryFromFolder(String folder) {
-    switch (folder.toLowerCase()) {
-      case 'characters':
-        return 'Karakter';
-      case 'environments':
-        return 'Lingkungan';
-      case 'vehicles':
-        return 'Kendaraan';
-      case 'props':
-        return 'Props';
-      case '':
-        return 'Umum';
-      default:
-        return folder[0].toUpperCase() + folder.substring(1);
-    }
+    return remote;
   }
 }

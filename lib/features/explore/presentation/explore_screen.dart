@@ -8,6 +8,7 @@ import 'package:_3dmarket/core/data/purchase_store.dart';
 import 'package:_3dmarket/core/data/uploaded_assets.dart';
 import 'package:_3dmarket/core/widgets/asset_card.dart';
 import 'package:_3dmarket/core/widgets/buyer_app_bar.dart';
+import 'package:_3dmarket/core/widgets/horizontal_drag_scroll.dart';
 
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
@@ -43,6 +44,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
     'Low Poly',
   ];
 
+  static const _filterIcons = [
+    Icons.apps_rounded,
+    Icons.download_for_offline_outlined,
+    Icons.workspace_premium_outlined,
+    Icons.accessibility_new,
+    Icons.grid_view_rounded,
+  ];
+
   static const _sortOptions = [
     'Terpopuler',
     'Terbaru',
@@ -68,6 +77,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
     _loadCatalog();
     UploadedAssets.instance.addListener(_onUploadsChanged);
     search.addListener(() => setState(() {}));
+    // Muat kepemilikan agar tombol "Beli" berganti ke "Lihat Aset Saya".
+    PurchaseStore.hydrate();
   }
 
   void _onUploadsChanged() => _loadCatalog();
@@ -92,9 +103,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
   // ─── Penyaringan ──────────────────────────────────────────────────────
 
   bool get _hasQueryOrFilter =>
-      search.text.trim().isNotEmpty ||
-      filter != 0 ||
-      _advanced.activeCount > 0;
+      search.text.trim().isNotEmpty || filter != 0 || _advanced.activeCount > 0;
 
   List<CatalogAsset> get _visibleAssets {
     final query = search.text.trim().toLowerCase();
@@ -120,15 +129,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
         });
         break;
       case 'Harga Terendah':
-        items.sort((a, b) => priceValue(a.price).compareTo(priceValue(b.price)));
+        items.sort(
+          (a, b) => priceValue(a.price).compareTo(priceValue(b.price)),
+        );
         break;
       case 'Harga Tertinggi':
-        items.sort((a, b) => priceValue(b.price).compareTo(priceValue(a.price)));
+        items.sort(
+          (a, b) => priceValue(b.price).compareTo(priceValue(a.price)),
+        );
         break;
       case 'Rating Tertinggi':
         items.sort(
-          (a, b) =>
-              _ratingValue(b.rating).compareTo(_ratingValue(a.rating)),
+          (a, b) => _ratingValue(b.rating).compareTo(_ratingValue(a.rating)),
         );
         break;
       default:
@@ -183,8 +195,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     return true;
   }
 
-  static double _ratingValue(String rating) =>
-      double.tryParse(rating) ?? 0;
+  static double _ratingValue(String rating) => double.tryParse(rating) ?? 0;
 
   static int _numeric(String value) =>
       int.tryParse(value.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
@@ -256,7 +267,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 crossAxisCount: 2,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: .68,
+                childAspectRatio: .58,
               ),
               itemCount: items.length,
               itemBuilder: (_, i) {
@@ -265,14 +276,15 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   child: AssetCard(
                     title: asset.title,
                     price: asset.price,
-                    imageUrl: asset.assetKey,
+                    imageUrl: asset.previewUrl,
                     rating: asset.rating,
                     downloads: asset.downloads,
                     isFree: asset.isFree,
                     format: asset.format,
-                    modelPath: asset.assetKey,
+                    modelPath: asset.modelSource,
                     category: asset.subtitle,
                     asset: asset,
+                    expandWidth: true,
                     onTap: () => context.push(AppRouter.detail, extra: asset),
                   ),
                 );
@@ -304,11 +316,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(
-            Icons.search,
-            size: 20,
-            color: AppColors.onSurfaceVariant,
-          ),
+          const Icon(Icons.search, size: 20, color: AppColors.onSurfaceVariant),
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
@@ -354,15 +362,13 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Widget _filterChips() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return HorizontalDragScroll(
       child: Row(
         children: [
           for (final entry in _filters.asMap().entries) ...[
             _Pill(
-              label: entry.key == 0
-                  ? 'Semua (${_assets.length})'
-                  : entry.value,
+              icon: _filterIcons[entry.key % _filterIcons.length],
+              label: entry.key == 0 ? 'Semua (${_assets.length})' : entry.value,
               selected: filter == entry.key,
               onTap: () => setState(() => filter = entry.key),
             ),
@@ -496,9 +502,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     fontFamily: 'Public Sans',
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: active > 0
-                        ? AppColors.primary
-                        : AppColors.onSurface,
+                    color: active > 0 ? AppColors.primary : AppColors.onSurface,
                   ),
                 ),
                 if (active > 0) ...[
@@ -570,7 +574,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
       children: [
         for (final chip in chips)
           Container(
-            padding: const EdgeInsets.only(left: 11, right: 4, top: 5, bottom: 5),
+            padding: const EdgeInsets.only(
+              left: 11,
+              right: 4,
+              top: 5,
+              bottom: 5,
+            ),
             decoration: BoxDecoration(
               color: AppColors.surfaceContainer,
               borderRadius: BorderRadius.circular(999),
@@ -700,36 +709,71 @@ class _Pill extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.icon,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
+      behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
-          color: selected ? AppColors.primary : AppColors.surfaceContainerLowest,
+          gradient: selected
+              ? const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [AppColors.primary, Color(0xFF2259BF)],
+                )
+              : null,
+          color: selected ? null : AppColors.surfaceContainerLowest,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
             color: selected
-                ? AppColors.primary
+                ? Colors.white.withValues(alpha: 0.14)
                 : AppColors.outline.withValues(alpha: 0.22),
           ),
+          boxShadow: [
+            BoxShadow(
+              color: selected
+                  ? AppColors.primary.withValues(alpha: 0.25)
+                  : Colors.black.withValues(alpha: 0.03),
+              blurRadius: selected ? 12 : 6,
+              offset: Offset(0, selected ? 4 : 2),
+            ),
+          ],
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontFamily: 'Public Sans',
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? AppColors.onPrimary : AppColors.onSurface,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 15,
+                color: selected
+                    ? AppColors.onPrimary
+                    : AppColors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Public Sans',
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? AppColors.onPrimary : AppColors.onSurface,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -747,13 +791,7 @@ class _FilterSheet extends StatefulWidget {
 }
 
 class _FilterSheetState extends State<_FilterSheet> {
-  static const _formats = [
-    'Semua Format',
-    'GLB',
-    'BLEND',
-    'FBX',
-    'OBJ',
-  ];
+  static const _formats = ['Semua Format', 'GLB', 'BLEND', 'FBX', 'OBJ'];
   static const _prices = [
     'Semua Harga',
     'Gratis',

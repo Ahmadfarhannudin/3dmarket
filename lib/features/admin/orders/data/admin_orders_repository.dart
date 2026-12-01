@@ -1,4 +1,4 @@
-enum AdminOrderStatus { paid, pending }
+enum AdminOrderStatus { paid, pending, cancelled }
 
 /// Kode lisensi yang diterbitkan otomatis setelah pembayaran lunas.
 class LicenseCode {
@@ -19,25 +19,33 @@ class LicenseCode {
 class AdminOrder {
   AdminOrder({
     required this.id,
+    this.dbId = '',
     required this.time,
     required this.title,
     required this.payment,
     required this.amount,
+    this.totalAmount = 0,
+    DateTime? createdAt,
     required this.status,
     required this.note,
+    this.buyerName = '',
     this.assetFormat = '.glb',
     this.creator = 'Studio 3DMarket',
     this.sizeLabel = '—',
     this.description = '',
-  });
+  }) : createdAt = createdAt ?? DateTime.now();
 
   final String id;
+  final String dbId;
   final String time;
   final String title;
   final String payment;
   final String amount;
+  final int totalAmount;
+  final DateTime createdAt;
   AdminOrderStatus status;
   String note;
+  final String buyerName;
   final String assetFormat;
   final String creator;
   final String sizeLabel;

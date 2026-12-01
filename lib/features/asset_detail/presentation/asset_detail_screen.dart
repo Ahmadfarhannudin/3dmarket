@@ -10,6 +10,7 @@ import 'package:_3dmarket/core/utils/model_source.dart';
 import 'package:_3dmarket/core/data/purchase_store.dart';
 import 'package:_3dmarket/features/auth/domain/auth_session.dart';
 import 'package:_3dmarket/features/wishlist/domain/wishlist_state.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 class AssetDetailScreen extends StatefulWidget {
   const AssetDetailScreen({super.key, this.asset});
@@ -25,19 +26,43 @@ class AssetDetailScreen extends StatefulWidget {
 class _AssetDetailScreenState extends State<AssetDetailScreen> {
   final ScrollController _similarScrollController = ScrollController();
   CatalogAsset? _asset;
+  List<CatalogAsset> _catalog = const [];
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
     _loadAsset();
+    // Fire-and-forget: load persisted wishlist from Supabase into memory.
+    WishlistStore.instance.hydrate();
+    PurchaseStore.instance.addListener(_onPurchasesChanged);
+    PurchaseStore.hydrate();
   }
+
+  void _onPurchasesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _owned => PurchaseStore.instance.ownsAsset(_asset?.databaseId);
 
   Future<void> _loadAsset() async {
     final items = await AssetCatalog.load();
     if (mounted) {
       setState(() {
-        _asset = widget.asset ?? (items.isNotEmpty ? items.first : null);
+        _catalog = items;
+        final base = widget.asset;
+        CatalogAsset? resolved = base;
+        if (base?.databaseId != null) {
+          // Pakai baris database terbaru agar deskripsi & spesifikasi akurat,
+          // meski aset dikirim dari snapshot lama (mis. wishlist).
+          resolved = items.firstWhere(
+            (a) => a.databaseId == base!.databaseId,
+            orElse: () => base!,
+          );
+        } else if (base == null) {
+          resolved = items.isNotEmpty ? items.first : null;
+        }
+        _asset = resolved;
         _loading = false;
       });
     }
@@ -45,6 +70,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
 
   @override
   void dispose() {
+    PurchaseStore.instance.removeListener(_onPurchasesChanged);
     _similarScrollController.dispose();
     super.dispose();
   }
@@ -68,6 +94,11 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   void _toggleWishlist() {
     final asset = _asset;
     if (asset == null) return;
+    if (!AuthSession.instance.isLoggedIn &&
+        !SupabaseService.instance.isLoggedIn) {
+      context.go(AppRouter.login);
+      return;
+    }
     final added = WishlistStore.instance.toggle(asset);
     _toast(
       added
@@ -80,6 +111,12 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   void _buy() {
     final asset = _asset;
     if (asset == null) return;
+
+    // Aset yang sudah dibeli/diunduh tidak perlu dibayar lagi.
+    if (_owned) {
+      MainTab.open(context, MainTab.myAssets);
+      return;
+    }
 
     if (asset.isFree) {
       if (!AuthSession.instance.isLoggedIn) {
@@ -179,7 +216,6 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
           _description(),
           _visualGallery(),
           _specs(),
-          _creatorCard(),
           _similarAssets(),
         ],
       ),
@@ -202,7 +238,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
               const Center(child: CircularProgressIndicator())
             else if (asset != null)
               ModelViewer(
-                src: resolveModelSource(asset.assetKey),
+                src: resolveModelSource(asset.modelSource ?? ""),
                 backgroundColor: AppColors.surfaceContainerHighest,
                 autoRotate: true,
                 autoRotateDelay: 0,
@@ -365,7 +401,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
         child: Stack(
           children: [
             ModelViewer(
-              src: resolveModelSource(asset.assetKey),
+              src: resolveModelSource(asset.modelSource ?? ""),
               backgroundColor: Colors.black,
               autoRotate: true,
               autoRotateDelay: 0,
@@ -620,6 +656,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 
   Widget _description() {
+    final description = _asset?.description.trim() ?? '';
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
       child: Column(
@@ -628,39 +665,9 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
           Text('Kurasi Desain & Karakteristik', style: _sectionTitle),
           const SizedBox(height: 8),
           Text(
-            (_asset?.description.trim().isNotEmpty ?? false)
-                ? _asset!.description.trim()
-                : 'Dirancang dengan presisi mekanis tingkat tinggi, aset cybernetic '
-                      'prostetik ini menggabungkan struktur anatomi lengan manusia dengan '
-                      'sambungan hidrolik industri sci-fi. Topologi model sepenuhnya '
-                      'terdiri atas quad bersih tanpa n-gon, optimal untuk deformasi '
-                      'ekstrem saat animasi gerak tinggi.',
-            style: _bodyMuted,
-          ),
-          const SizedBox(height: 10),
-          Text.rich(
-            TextSpan(
-              children: [
-                const TextSpan(
-                  text:
-                      'Sistem kontrol rig telah disesuaikan dengan arsitektur ',
-                ),
-                TextSpan(
-                  text: 'Blender Rigify',
-                  style: _bodyMuted.copyWith(
-                    fontStyle: FontStyle.italic,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const TextSpan(
-                  text:
-                      ' terintegrasi; lengkap dengan switch IK/FK instan pada '
-                      'siku dan jemari, master driver untuk pergerakan lempeng '
-                      'karpal, serta atribut shader procedural yang memungkinkan '
-                      'penyesuaian intensitas aus cat dan saturasi emisi neon.',
-                ),
-              ],
-            ),
+            description.isNotEmpty
+                ? description
+                : 'Deskripsi aset belum ditambahkan oleh kreator.',
             style: _bodyMuted,
           ),
         ],
@@ -681,7 +688,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                   ? null
                   : IgnorePointer(
                       child: ModelViewer(
-                        src: resolveModelSource(asset.assetKey),
+                        src: resolveModelSource(asset.modelSource ?? ""),
                         backgroundColor: AppColors.surfaceContainer,
                         autoRotate: true,
                         cameraControls: false,
@@ -779,14 +786,28 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 
   Widget _specs() {
-    const rows = <(String, String)>[
-      ('Format File', '.blend (native), .glb, .fbx, .obj'),
-      ('Geometri', '24,500 Quads / 0 N-Gons'),
-      ('Resolusi Tekstur', '4096 Ãƒâ€” 4096 px (UDIM 2 Tiles)'),
-      ('Armature Rig', 'Rigify Compatible (IK/FK & Constraints)'),
-      ('Versi Blender', '3.6 LTS, 4.0, 4.1'),
-      ('Ukuran Arsip', '48.6 MB (.zip dengan maps)'),
-      ('Lisensi', 'Komersial & Pribadi Bebas Royalti'),
+    final asset = _asset;
+    String value(String raw) {
+      final text = raw.trim();
+      return text.isEmpty ? '—' : text;
+    }
+
+    final rows = <(String, String)>[
+      ('Format File', value(asset?.format ?? '')),
+      ('Geometri', value(asset?.quads ?? '')),
+      ('Resolusi Tekstur', value(asset?.texture ?? '')),
+      ('DCC / Versi', value(asset?.dcc ?? '')),
+      ('Ukuran Arsip', value(asset?.sizeLabel ?? '')),
+      ('Nama Berkas', value(asset?.fileName ?? '')),
+      ('Kategori', value(asset?.category ?? '')),
+      (
+        'Lisensi',
+        asset == null
+            ? '—'
+            : asset.isFree
+            ? 'Gratis — pribadi & komersial'
+            : 'Komersial & Pribadi Bebas Royalti',
+      ),
     ];
 
     return Padding(
@@ -874,111 +895,18 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     );
   }
 
-  Widget _creatorCard() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.10),
-                shape: BoxShape.circle,
-              ),
-              child: const Center(
-                child: Text(
-                  'OX',
-                  style: TextStyle(
-                    fontFamily: 'Noto Serif',
-                    fontVariations: [FontVariation('wght', 700)],
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          _asset?.creator ?? 'Obsidian X Lab',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: 'Noto Serif',
-                            fontVariations: [FontVariation('wght', 700)],
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.onSurface,
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: 3),
-                      Icon(Icons.verified, size: 12, color: AppColors.primary),
-                    ],
-                  ),
-                  SizedBox(height: 2),
-                  Text(
-                    'Senior Hard-surface Artist Ã¢â‚¬Â¢ 120+ Aset',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: 'Public Sans',
-                      fontSize: 10,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            TextButton(
-              onPressed: () => _toast('Portofolio Obsidian X Lab dibuka.'),
-              style: TextButton.styleFrom(
-                backgroundColor: AppColors.surfaceContainerLowest,
-                foregroundColor: AppColors.primary,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              child: const Text(
-                'Portofolio',
-                style: TextStyle(
-                  fontFamily: 'Public Sans',
-                  fontVariations: [FontVariation('wght', 700)],
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _similarAssets() {
-    const items = <(String, String, String, String)>[
-      ('Tactical Exo Helmet', '18.2k Quads â€¢ PBR', 'Rp 75.000', '4.8'),
-      ('Prosthetic Cyber Leg', '32.0k Quads â€¢ Rigged', 'Rp 99.000', '5.0'),
-      ('Modular Power Core', '12.4k Quads â€¢ Animated', 'Rp 65.000', '4.7'),
-    ];
+    final current = _asset;
+    if (current == null) return const SizedBox.shrink();
+    final category = current.category.trim().toLowerCase();
+    final items = _catalog
+        .where(
+          (a) =>
+              a.databaseId != current.databaseId &&
+              a.category.trim().toLowerCase() == category,
+        )
+        .toList();
+    if (items.isEmpty) return const SizedBox.shrink();
 
     double pointerStart = 0;
     double scrollStart = 0;
@@ -999,9 +927,11 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                     children: [
                       Text('Aset Serupa', style: _sectionTitle),
                       const SizedBox(height: 1),
-                      const Text(
-                        'Koleksi Sci-Fi Mecha & Sibernetika',
-                        style: TextStyle(
+                      Text(
+                        'Kategori ${current.category}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
                           fontFamily: 'Public Sans',
                           fontSize: 10.5,
                           color: AppColors.onSurfaceVariant,
@@ -1059,7 +989,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                   itemCount: items.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 12),
                   itemBuilder: (context, i) =>
-                      _HoverCard(child: _similarCard(items[i], i)),
+                      _HoverCard(child: _similarCard(items[i])),
                 ),
               ),
             ),
@@ -1069,7 +999,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     );
   }
 
-  Widget _similarCard((String, String, String, String) item, int index) {
+  Widget _similarCard(CatalogAsset item) {
     return SizedBox(
       width: 165,
       child: Material(
@@ -1077,7 +1007,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _toast('Membuka ${item.$1}...'),
+          onTap: () => context.push(AppRouter.detail, extra: item),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1086,29 +1016,43 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _asset == null
-                        ? Container(
-                            color: AppColors.surfaceContainer,
-                            child: const Icon(
-                              Icons.view_in_ar,
-                              size: 22,
-                              color: AppColors.outline,
-                            ),
-                          )
-                        : IgnorePointer(
-                            child: ModelViewer(
-                              src: resolveModelSource(_asset!.assetKey),
-                              backgroundColor: AppColors.surfaceContainer,
-                              autoRotate: true,
-                              cameraControls: false,
-                              disableZoom: true,
-                              disablePan: true,
-                              loading: Loading.eager,
-                              debugLogging: false,
-                              relatedCss:
-                                  'model-viewer{--poster-color:transparent;}',
-                            ),
+                    if (item.hasModelPreview)
+                      IgnorePointer(
+                        child: ModelViewer(
+                          src: resolveModelSource(item.modelSource ?? ""),
+                          backgroundColor: AppColors.surfaceContainer,
+                          autoRotate: true,
+                          cameraControls: false,
+                          disableZoom: true,
+                          disablePan: true,
+                          loading: Loading.eager,
+                          debugLogging: false,
+                          relatedCss:
+                              'model-viewer{--poster-color:transparent;}',
+                        ),
+                      )
+                    else if (item.previewUrl.isNotEmpty)
+                      Image.network(
+                        item.previewUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          color: AppColors.surfaceContainer,
+                          child: const Icon(
+                            Icons.view_in_ar,
+                            size: 22,
+                            color: AppColors.outline,
                           ),
+                        ),
+                      )
+                    else
+                      Container(
+                        color: AppColors.surfaceContainer,
+                        child: const Icon(
+                          Icons.view_in_ar,
+                          size: 22,
+                          color: AppColors.outline,
+                        ),
+                      ),
                     Positioned(
                       top: 7,
                       left: 7,
@@ -1123,9 +1067,9 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                           ),
                           borderRadius: BorderRadius.circular(3),
                         ),
-                        child: const Text(
-                          '.blend',
-                          style: TextStyle(
+                        child: Text(
+                          item.format,
+                          style: const TextStyle(
                             fontFamily: 'Public Sans',
                             fontVariations: [FontVariation('wght', 700)],
                             fontSize: 9,
@@ -1143,7 +1087,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.$1,
+                      item.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1156,7 +1100,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      item.$2,
+                      item.subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1181,7 +1125,9 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                         children: [
                           Expanded(
                             child: Text(
-                              item.$3,
+                              item.price,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontFamily: 'Noto Serif',
                                 fontVariations: [FontVariation('wght', 700)],
@@ -1198,7 +1144,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                           ),
                           const SizedBox(width: 1),
                           Text(
-                            item.$4,
+                            item.rating,
                             style: const TextStyle(
                               fontFamily: 'Public Sans',
                               fontVariations: [FontVariation('wght', 700)],
@@ -1320,14 +1266,18 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.shopping_bag,
+                              Icon(
+                                _owned
+                                    ? Icons.inventory_2_outlined
+                                    : Icons.shopping_bag,
                                 size: 17,
                                 color: AppColors.onPrimary,
                               ),
                               const SizedBox(width: 5),
                               Text(
-                                _asset?.isFree == true
+                                _owned
+                                    ? 'Lihat Aset Saya'
+                                    : _asset?.isFree == true
                                     ? 'Unduh Gratis'
                                     : 'Beli Sekarang (${_asset?.price ?? '-'})',
                                 style: const TextStyle(

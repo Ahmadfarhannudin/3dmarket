@@ -4,14 +4,16 @@ import 'package:go_router/go_router.dart';
 import 'package:_3dmarket/app/router.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/core/data/asset_catalog.dart';
+import 'package:_3dmarket/features/auth/domain/auth_session.dart';
 import 'package:_3dmarket/features/wishlist/domain/wishlist_state.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Tombol hati untuk menyimpan aset ke wishlist.
 ///
 /// Menekan tombol tidak memindahkan halaman: aset hanya masuk (atau keluar
 /// dari) wishlist, lalu muncul konfirmasi singkat. Ini mencegah pengguna
 /// kehilangan posisi saat sedang menjelajah katalog.
-class FavoriteButton extends StatelessWidget {
+class FavoriteButton extends StatefulWidget {
   const FavoriteButton({
     super.key,
     required this.asset,
@@ -24,27 +26,40 @@ class FavoriteButton extends StatelessWidget {
   final Color background;
 
   @override
+  State<FavoriteButton> createState() => _FavoriteButtonState();
+}
+
+class _FavoriteButtonState extends State<FavoriteButton> {
+  @override
+  void initState() {
+    super.initState();
+    // Fire-and-forget: load persisted wishlist from Supabase into memory.
+    WishlistStore.instance.hydrate();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: WishlistStore.instance,
       builder: (context, _) {
-        final saved = WishlistStore.instance.contains(asset);
+        final saved = WishlistStore.instance.contains(widget.asset);
         return Material(
-          color: background.withValues(alpha: 0.92),
+          color: widget.background.withValues(alpha: 0.92),
           shape: const CircleBorder(),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () {
+              if (!AuthSession.instance.isLoggedIn ||
+                  !SupabaseService.instance.isLoggedIn) {
+                context.go(AppRouter.login);
+                return;
+              }
               final messenger = ScaffoldMessenger.of(context);
-              final added = WishlistStore.instance.toggle(asset);
+              final added = WishlistStore.instance.toggle(widget.asset);
               messenger
                 ..removeCurrentSnackBar()
                 ..showSnackBar(
                   SnackBar(
-                    // Aksi "Lihat" ditempatkan di dalam konten, bukan memakai
-                    // SnackBarAction. SnackBar dengan action tidak auto-close
-                    // saat accessible navigation aktif, sehingga popup bisa
-                    // menempel sampai tombolnya ditekan.
                     content: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: added
@@ -60,8 +75,8 @@ class FavoriteButton extends StatelessWidget {
                           Expanded(
                             child: Text(
                               added
-                                  ? '${asset.title} ditambahkan ke wishlist.'
-                                  : '${asset.title} dihapus dari wishlist.',
+                                  ? '${widget.asset.title} ditambahkan ke wishlist.'
+                                  : '${widget.asset.title} dihapus dari wishlist.',
                             ),
                           ),
                           if (added) ...[
@@ -84,8 +99,8 @@ class FavoriteButton extends StatelessWidget {
                 );
             },
             child: SizedBox(
-              width: size,
-              height: size,
+              width: widget.size,
+              height: widget.size,
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 180),
                 transitionBuilder: (child, animation) =>
@@ -93,7 +108,7 @@ class FavoriteButton extends StatelessWidget {
                 child: Icon(
                   saved ? Icons.favorite : Icons.favorite_border,
                   key: ValueKey(saved),
-                  size: size * 0.56,
+                  size: widget.size * 0.56,
                   color: saved
                       ? const Color(0xFFD93A4A)
                       : AppColors.onSurfaceVariant,

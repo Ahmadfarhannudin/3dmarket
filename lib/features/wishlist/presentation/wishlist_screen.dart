@@ -30,6 +30,25 @@ class _WishlistScreenState extends State<WishlistScreen> {
   String _category = 'Semua';
   String _sort = 'Terbaru Disimpan';
 
+  @override
+  void initState() {
+    super.initState();
+    // Fire-and-forget: load persisted wishlist from Supabase into memory.
+    WishlistStore.instance.hydrate();
+    PurchaseStore.instance.addListener(_onPurchasesChanged);
+    PurchaseStore.hydrate();
+  }
+
+  void _onPurchasesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    PurchaseStore.instance.removeListener(_onPurchasesChanged);
+    super.dispose();
+  }
+
   List<CatalogAsset> _visibleItems(List<CatalogAsset> source) {
     var items = source;
     if (_tab == 'Shaders & Material') items = const [];
@@ -403,6 +422,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
 
   Widget _wishlistCard(CatalogAsset asset) {
     final isFree = asset.isFree;
+    final owned = PurchaseStore.instance.ownsAsset(asset.databaseId);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -526,7 +546,9 @@ class _WishlistScreenState extends State<WishlistScreen> {
               ),
               const SizedBox(width: 8),
               ElevatedButton(
-                onPressed: () => context.push(AppRouter.detail, extra: asset),
+                onPressed: () => owned
+                    ? MainTab.open(context, MainTab.myAssets)
+                    : context.push(AppRouter.detail, extra: asset),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: AppColors.onPrimary,
@@ -538,7 +560,11 @@ class _WishlistScreenState extends State<WishlistScreen> {
                   ),
                 ),
                 child: Text(
-                  isFree ? 'Unduh Sekarang' : 'Beli Sekarang',
+                  owned
+                      ? 'Lihat Aset Saya'
+                      : isFree
+                      ? 'Unduh Sekarang'
+                      : 'Beli Sekarang',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,

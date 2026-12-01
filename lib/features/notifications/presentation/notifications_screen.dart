@@ -1,8 +1,7 @@
-import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
-import 'package:_3dmarket/core/navigation/main_tab.dart';
-import 'package:_3dmarket/app/router.dart';
+import 'package:_3dmarket/features/notifications/domain/app_notification.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -12,12 +11,122 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  String _filter = 'Semua 4';
+  List<AppNotification> _notifications = [];
+  NotificationType? _selectedType;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNotifications();
+  }
+
+  Future<void> _loadNotifications() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final rows = await SupabaseService.instance.getNotifications();
+      if (!mounted) return;
+      setState(() {
+        _notifications = rows.map(AppNotification.fromMap).toList();
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat notifikasi dari database.';
+        _loading = false;
+      });
+    }
+  }
+
+  List<AppNotification> get _visible {
+    final type = _selectedType;
+    if (type == null) return _notifications;
+    return _notifications.where((n) => n.type == type).toList();
+  }
+
+  int get _unreadCount => _notifications.where((n) => !n.read).length;
+
+  int _countFor(NotificationType? type) {
+    if (type == null) return _notifications.length;
+    return _notifications.where((n) => n.type == type).length;
+  }
+
+  Future<void> _markAllRead() async {
+    if (_unreadCount == 0) {
+      _toast('Semua notifikasi sudah dibaca.');
+      return;
+    }
+    try {
+      await SupabaseService.instance.markAllNotificationsRead();
+    } catch (_) {
+      // Tetap perbarui state lokal walau jaringan bermasalah.
+    }
+    if (!mounted) return;
+    setState(() {
+      _notifications = _notifications
+          .map((n) => n.read ? n : n.copyWith(read: true))
+          .toList();
+    });
+    _toast('Semua notifikasi ditandai dibaca.');
+  }
+
+  Future<void> _markRead(AppNotification notification) async {
+    if (notification.read) return;
+    setState(() {
+      _notifications = _notifications
+          .map((n) => n.id == notification.id ? n.copyWith(read: true) : n)
+          .toList();
+    });
+    try {
+      await SupabaseService.instance.markNotificationRead(notification.id);
+    } catch (_) {
+      // Status baca lokal tetap dipakai; database dicoba lagi saat refresh.
+    }
+  }
 
   void _toast(String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// Map notification type -> (icon, background color, label color).
+  static ({IconData icon, Color bg, Color labelColor}) _typeStyle(
+    NotificationType type,
+  ) {
+    switch (type) {
+      case NotificationType.order:
+        return (
+          icon: Icons.verified_outlined,
+          bg: AppColors.primaryFixed,
+          labelColor: AppColors.secondary,
+        );
+      case NotificationType.catalog:
+        return (
+          icon: Icons.published_with_changes,
+          bg: AppColors.primaryFixed,
+          labelColor: AppColors.primary,
+        );
+      case NotificationType.system:
+        return (
+          icon: Icons.settings_outlined,
+          bg: AppColors.surfaceContainerHighest,
+          labelColor: AppColors.secondary,
+        );
+      case NotificationType.info:
+        return (
+          icon: Icons.auto_awesome_outlined,
+          bg: AppColors.tertiaryFixed,
+          labelColor: AppColors.tertiary,
+        );
+    }
   }
 
   @override
@@ -43,8 +152,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ),
         actions: [
           IconButton(
-            onPressed: () => _toast('Tautan notifikasi disalin.'),
-            icon: const Icon(Icons.share_outlined, size: 20),
+            onPressed: _loadNotifications,
+            tooltip: 'Muat ulang',
+            icon: const Icon(Icons.refresh, size: 20),
           ),
           Container(
             margin: const EdgeInsets.only(right: 12),
@@ -58,67 +168,66 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ),
         ],
       ),
-      body: ListView(
+      body: _body(),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return _messageState(
+        icon: Icons.cloud_off_outlined,
+        title: 'Notifikasi tidak dapat dimuat',
+        message: _error!,
+        actionLabel: 'Coba lagi',
+        onAction: _loadNotifications,
+      );
+    }
+    if (_notifications.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _loadNotifications,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.6,
+              child: _messageState(
+                icon: Icons.notifications_none,
+                title: 'Belum ada notifikasi',
+                message:
+                    'Notifikasi akan muncul setelah ada aktivitas pembelian, '
+                    'pembaruan aset, atau pengumuman dari 3DMARKET.',
+                actionLabel: 'Muat ulang',
+                onAction: _loadNotifications,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final visible = _visible;
+    return RefreshIndicator(
+      onRefresh: _loadNotifications,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
         children: [
-          Row(
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                  color: AppColors.primary,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Text(
-                'ARSIP AKTIVITAS',
-                style: TextStyle(
-                  fontFamily: 'Public Sans',
-                  fontVariations: [FontVariation('wght', 700)],
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                  color: AppColors.onSurface,
-                ),
-              ),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => _toast('Semua notifikasi ditandai dibaca.'),
-                child: const Row(
-                  children: [
-                    Icon(Icons.done_all, size: 15, color: AppColors.primary),
-                    SizedBox(width: 4),
-                    Text(
-                      'Tandai Semua Dibaca',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          _headerRow(),
           const SizedBox(height: 14),
           _filterChips(),
           const SizedBox(height: 18),
-          _sectionHeader('HARI INI', '2 item baru'),
+          _sectionHeader('NOTIFIKASI', '${visible.length} item'),
           const SizedBox(height: 12),
-          _card1(),
-          const SizedBox(height: 12),
-          _card2(),
-          const SizedBox(height: 20),
-          _sectionHeader('KEMARIN & MINGGU INI', 'Arsip kurasi'),
-          const SizedBox(height: 12),
-          _card3(),
-          const SizedBox(height: 12),
-          _card4(),
+          if (visible.isEmpty)
+            _emptyFilterState()
+          else
+            for (var i = 0; i < visible.length; i++) ...[
+              _notificationCard(visible[i]),
+              if (i < visible.length - 1) const SizedBox(height: 12),
+            ],
           const SizedBox(height: 20),
           _readNotice(),
         ],
@@ -126,44 +235,182 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  Widget _filterChips() {
-    final filters = ['Semua 4', 'Pembaruan Aset 2', 'Transaksi 1'];
+  Widget _headerRow() {
     return Row(
       children: [
-        for (final f in filters)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GestureDetector(
-              onTap: () => setState(() => _filter = f),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 7,
+        Container(
+          width: 7,
+          height: 7,
+          decoration: const BoxDecoration(
+            color: AppColors.primary,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        const Text(
+          'ARSIP AKTIVITAS',
+          style: TextStyle(
+            fontFamily: 'Public Sans',
+            fontVariations: [FontVariation('wght', 700)],
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.2,
+            color: AppColors.onSurface,
+          ),
+        ),
+        const Spacer(),
+        GestureDetector(
+          onTap: _markAllRead,
+          child: const Row(
+            children: [
+              Icon(Icons.done_all, size: 15, color: AppColors.primary),
+              SizedBox(width: 4),
+              Text(
+                'Tandai Semua Dibaca',
+                style: TextStyle(
+                  fontFamily: 'Public Sans',
+                  fontVariations: [FontVariation('wght', 600)],
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primary,
                 ),
-                decoration: BoxDecoration(
-                  color: _filter == f
-                      ? AppColors.primary
-                      : AppColors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  f,
-                  style: TextStyle(
-                    fontFamily: 'Public Sans',
-                    fontSize: 11.5,
-                    fontWeight: _filter == f
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                    color: _filter == f
-                        ? AppColors.onPrimary
-                        : AppColors.onSurface,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _filterChips() {
+    const filters = <NotificationType?>[
+      null,
+      NotificationType.order,
+      NotificationType.catalog,
+      NotificationType.info,
+      NotificationType.system,
+    ];
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final type in filters)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: GestureDetector(
+                onTap: () => setState(() => _selectedType = type),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _selectedType == type
+                        ? AppColors.primary
+                        : AppColors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${type?.filterLabel ?? 'Semua'} ${_countFor(type)}',
+                    style: TextStyle(
+                      fontFamily: 'Public Sans',
+                      fontSize: 11.5,
+                      fontWeight: _selectedType == type
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: _selectedType == type
+                          ? AppColors.onPrimary
+                          : AppColors.onSurface,
+                    ),
                   ),
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyFilterState() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+      decoration: _cardBox(),
+      child: const Column(
+        children: [
+          Icon(
+            Icons.filter_alt_off_outlined,
+            size: 32,
+            color: AppColors.secondary,
           ),
-      ],
+          SizedBox(height: 10),
+          Text(
+            'Tidak ada notifikasi pada kategori ini.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.45,
+              color: AppColors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _messageState({
+    required IconData icon,
+    required String title,
+    required String message,
+    required String actionLabel,
+    required VoidCallback onAction,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: const BoxDecoration(
+                color: AppColors.surfaceContainerHighest,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 26, color: AppColors.secondary),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: 'Noto Serif',
+                fontVariations: [FontVariation('wght', 600)],
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: AppColors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: AppColors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextButton(
+              onPressed: onAction,
+              child: Text(actionLabel),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -193,582 +440,77 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  /* ------------------------------- Card 1 ---------------------------------- */
+  Widget _notificationCard(AppNotification n) {
+    final style = _typeStyle(n.type);
 
-  Widget _card1() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardBox(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _iconBox(Icons.published_with_changes, unread: true),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'PEMBARUAN VERSI',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 700)],
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Update File: Cybernetic Arm Rigged v2.1',
-                      style: TextStyle(
-                        fontFamily: 'Noto Serif',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Text(
-                '15 mnt lalu',
-                style: TextStyle(fontSize: 10.5, color: AppColors.secondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'Obsidian X Lab baru saja memperbarui rig IK/FK untuk Blender 4.2 LTS. '
-            'Unduh pembaruan sekarang tanpa biaya tambahan.',
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.45,
-              color: AppColors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
+    return GestureDetector(
+      onTap: () => _markRead(n),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardBox(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: Image.network(
-                    'https://lh3.googleusercontent.com/aida-public/AB6AXuBb7s7C6IL2oVd0AINCKPk-9nWlxjFfwBTsCP_M-wYj5WPeE_JzaVsiYP79Hd1J5vmAsiLNRT-tNBfM9gJ8j4PADasmWK5Bg2msvpmo2OcMq8dJcjPl2lF5qMVGI6dNRKoGnXIaOv3Du2fj9kjJDFazVVyCRFudnasjpsGtaDvKedUKLp1pvap_3RwjlKA-PaQkKMgj0aZkmXmzSCpG6gCmzMBB1im4s_SS8_o5k28',
-                    width: 52,
-                    height: 52,
-                    fit: BoxFit.cover,
-                  ),
-                ),
+                _iconBox(style.icon, unread: !n.read, bg: style.bg),
                 const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Cybernetic Arm Rigged',
-                        style: TextStyle(
-                          fontFamily: 'Noto Serif',
-                          fontVariations: [FontVariation('wght', 600)],
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        'Blend 4.2 â€¢ FBX   â€¢   184 MB',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.secondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 38,
-                  child: TextButton.icon(
-                    onPressed: () => _toast('Mengunduh update v2.1...'),
-                    style: TextButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: AppColors.onPrimary,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                    icon: const Icon(Icons.download_outlined, size: 16),
-                    label: const Text(
-                      'Unduh Update',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 38,
-                child: TextButton(
-                  onPressed: () => context.push(AppRouter.detail),
-                  style: TextButton.styleFrom(
-                    backgroundColor: AppColors.surfaceContainerLow,
-                    foregroundColor: AppColors.onSurface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  child: const Text(
-                    'Detail Versi',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /* ------------------------------- Card 2 ---------------------------------- */
-
-  Widget _card2() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardBox(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _iconBox(Icons.verified_outlined, unread: true),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'FAKTUR PEMBELIAN',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 700)],
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                        color: AppColors.secondary,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Pembayaran Berhasil â€” #ORD-202611-8921',
-                      style: TextStyle(
-                        fontFamily: 'Noto Serif',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Text(
-                '2 jam lalu',
-                style: TextStyle(fontSize: 10.5, color: AppColors.secondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text.rich(
-            TextSpan(
-              children: [
-                const TextSpan(text: 'Lisensi komersial '),
-                TextSpan(
-                  text: 'Cyberpunk Cybernetic Arm',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onSurface,
-                  ),
-                ),
-                const TextSpan(
-                  text:
-                      ' telah aktif di vault akun Anda. Sertifikat lisensi '
-                      'kriptografis tersedia untuk diunduh.',
-                ),
-              ],
-            ),
-            style: const TextStyle(
-              fontSize: 12,
-              height: 1.45,
-              color: AppColors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              const Text(
-                'Rp 285.000 (Lunas)',
-                style: TextStyle(
-                  fontFamily: 'Public Sans',
-                  fontVariations: [FontVariation('wght', 700)],
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
-                ),
-              ),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => context.go(AppRouter.transactionHistory),
-                child: const Row(
-                  children: [
-                    Text(
-                      'Lihat Faktur',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    Icon(
-                      Icons.arrow_forward,
-                      size: 14,
-                      color: AppColors.primary,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /* ------------------------------- Card 3 ---------------------------------- */
-
-  Widget _card3() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardBox(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _iconBox(
-                Icons.auto_awesome_outlined,
-                bg: AppColors.tertiaryFixed,
-              ),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'EDITORIAL ALEXANDRIA',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 700)],
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                        color: AppColors.tertiary,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Koleksi Baru: Pilihan Kurator Minggu Ini',
-                      style: TextStyle(
-                        fontFamily: 'Noto Serif',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Text(
-                '1 hari lalu',
-                style: TextStyle(fontSize: 10.5, color: AppColors.secondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'Kumpulan shader procedural arsitektur Cycles telah diterbitkan '
-            'dengan diskon pembeli pertama 30%. Teruji untuk visualisasi '
-            'arsitektural resolusi ultra.',
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.45,
-              color: AppColors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: AspectRatio(
-              aspectRatio: 16 / 7,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.network(
-                    'https://lh3.googleusercontent.com/aida-public/AB6AXuC9LXGENDfI5y4ruOU7bhLIrfsg5LrKEH7BpxPwLCaQJt1MULYJHniLJCV3v_LdaZmyhJPRMV17DYsQghasGcNLO8RBW480IVG7PZPgVYNjaU1R0G4Ypt6xuYaFhtdFORrFbuh2GLz40Xi-H2O4XnnmEouCXuYLQ52h4CeCT665pjIfrsLeUPoEafXR3A5rf0PsJi-FieOwXaS6e2F8tlWm2o1RdpO4X-syRje6mZE',
-                    fit: BoxFit.cover,
-                  ),
-                  Positioned(
-                    left: 10,
-                    bottom: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Text(
-                        'KURASI EDISI NO. 42',
-                        style: TextStyle(
-                          fontFamily: 'Public Sans',
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              const Text(
-                'Berakhir dalam 48 jam',
-                style: TextStyle(fontSize: 11, color: AppColors.secondary),
-              ),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => MainTab.open(context, MainTab.explore),
-                child: const Row(
-                  children: [
-                    Text(
-                      'Jelajahi Kurasi',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    SizedBox(width: 2),
-                    Icon(Icons.north_east, size: 13, color: AppColors.primary),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /* ------------------------------- Card 4 ---------------------------------- */
-
-  Widget _card4() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardBox(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _iconBox(Icons.local_offer_outlined),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'PENURUNAN HARGA',
-                      style: TextStyle(
-                        fontFamily: 'Public Sans',
-                        fontVariations: [FontVariation('wght', 700)],
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Aset Wishlist Anda Sedang Diskon!',
-                      style: TextStyle(
-                        fontFamily: 'Noto Serif',
-                        fontVariations: [FontVariation('wght', 600)],
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Text(
-                '3 hari lalu',
-                style: TextStyle(fontSize: 10.5, color: AppColors.secondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text.rich(
-            TextSpan(
-              children: [
-                const TextSpan(text: 'Chronograph Horology Masterpiece '),
-                const TextSpan(text: 'sekarang '),
-                TextSpan(
-                  text: 'Rp 115.000',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onSurface,
-                  ),
-                ),
-                const TextSpan(
-                  text: ' (Hemat 40% dari harga normal Rp 192.000).',
-                ),
-              ],
-            ),
-            style: const TextStyle(
-              fontSize: 12,
-              height: 1.45,
-              color: AppColors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: Image.network(
-                    'https://lh3.googleusercontent.com/aida-public/AB6AXuC9LXGENDfI5y4ruOU7bhLIrfsg5LrKEH7BpxPwLCaQJt1MULYJHniLJCV3v_LdaZmyhJPRMV17DYsQghasGcNLO8RBW480IVG7PZPgVYNjaU1R0G4Ypt6xuYaFhtdFORrFbuh2GLz40Xi-H2O4XnnmEouCXuYLQ52h4CeCT665pjIfrsLeUPoEafXR3A5rf0PsJi-FieOwXaS6e2F8tlWm2o1RdpO4X-syRje6mZE',
-                    width: 44,
-                    height: 44,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Chronograph Horology M...',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      Text(
+                        n.isBroadcast
+                            ? '${n.type.label} · PENGUMUMAN'
+                            : n.type.label,
                         style: TextStyle(
-                          fontFamily: 'Noto Serif',
-                          fontVariations: [FontVariation('wght', 600)],
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                          fontFamily: 'Public Sans',
+                          fontVariations: const [FontVariation('wght', 700)],
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
+                          color: style.labelColor,
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          const Text(
-                            'Rp 115.000',
-                            style: TextStyle(
-                              fontFamily: 'Public Sans',
-                              fontVariations: [FontVariation('wght', 700)],
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Rp 192.000',
-                            style: TextStyle(
-                              fontFamily: 'Public Sans',
-                              fontSize: 10,
-                              color: AppColors.outline,
-                              decoration: TextDecoration.lineThrough,
-                            ),
-                          ),
-                        ],
+                      Text(
+                        n.title,
+                        style: const TextStyle(
+                          fontFamily: 'Noto Serif',
+                          fontVariations: [FontVariation('wght', 600)],
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.onSurface,
+                        ),
                       ),
                     ],
                   ),
                 ),
-                TextButton(
-                  onPressed: () => context.push(AppRouter.checkout),
-                  style: TextButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.onPrimary,
-                    minimumSize: const Size(0, 32),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  child: const Text(
-                    'Beli',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
+                const SizedBox(width: 6),
+                Text(
+                  n.relativeTime,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: AppColors.secondary,
                   ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            Text(
+              n.body,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: AppColors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
-
-  /* --------------------------------- Notice -------------------------------- */
 
   Widget _readNotice() {
     return Container(
@@ -782,7 +524,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           Container(
             width: 40,
             height: 40,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: AppColors.surfaceContainerHighest,
               shape: BoxShape.circle,
             ),
@@ -793,9 +535,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          const Text(
-            'Semua Notifikasi Terbaca',
-            style: TextStyle(
+          Text(
+            _unreadCount == 0
+                ? 'Semua Notifikasi Terbaca'
+                : '$_unreadCount Notifikasi Belum Dibaca',
+            style: const TextStyle(
               fontFamily: 'Noto Serif',
               fontVariations: [FontVariation('wght', 600)],
               fontSize: 14,
@@ -805,34 +549,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Kelola preferensi notifikasi push, pembaruan rilis 3D, '
-            'dan sinyal kurasi di Pengaturan Profil.',
+            'Notifikasi tersimpan pada akun Anda dan tersinkron dengan '
+            'database 3DMARKET.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 11.5,
               height: 1.45,
               color: AppColors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          GestureDetector(
-            onTap: () => _toast('Preferensi notifikasi dibuka di Pengaturan.'),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.tune, size: 14, color: AppColors.primary),
-                SizedBox(width: 4),
-                Text(
-                  'Atur Preferensi Notifikasi',
-                  style: TextStyle(
-                    fontFamily: 'Public Sans',
-                    fontVariations: [FontVariation('wght', 600)],
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -854,7 +577,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           child: Icon(
             icon,
             size: 20,
-            color: bg != null ? AppColors.onTertiaryFixed : AppColors.primary,
+            color: bg == AppColors.tertiaryFixed
+                ? AppColors.onTertiaryFixed
+                : AppColors.primary,
           ),
         ),
         if (unread)

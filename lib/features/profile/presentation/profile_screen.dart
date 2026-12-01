@@ -1,9 +1,13 @@
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/core/widgets/buyer_app_bar.dart';
 import 'package:_3dmarket/app/router.dart';
+import 'package:_3dmarket/core/data/purchase_store.dart';
 import 'package:_3dmarket/features/auth/domain/auth_session.dart';
+import 'package:_3dmarket/features/wishlist/domain/wishlist_state.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -15,12 +19,219 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _autoExtract = true;
 
+  bool _loading = true;
+  String? _loadError;
+  Map<String, dynamic>? _profile;
+  List<Map<String, dynamic>> _orders = [];
+  int _wishlistCount = 0;
+  int _unreadNotifications = 0;
+  int _ownedAssets = 0;
+  int _investment = 0;
+
+  bool _uploadingAvatar = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  /// Memuat profil pengguna dan seluruh statistiknya dari database.
+  Future<void> _loadProfile() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final profile = await SupabaseService.instance.getProfile();
+      final orders = await SupabaseService.instance.getMyOrders();
+      final wishlist = await SupabaseService.instance.getWishlist();
+      final notifications = await SupabaseService.instance.getNotifications();
+
+      var ownedAssets = 0;
+      var investment = 0;
+      for (final order in orders) {
+        if (order['status']?.toString() != 'paid') continue;
+        final items = (order['order_items'] as List?) ?? const [];
+        ownedAssets += items.length;
+        investment += (order['total'] as num?)?.toInt() ?? 0;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _profile = profile;
+        _orders = orders;
+        _wishlistCount = wishlist.length;
+        _unreadNotifications = notifications
+            .where((n) => n['read'] != true)
+            .length;
+        _ownedAssets = ownedAssets;
+        _investment = investment;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = 'Gagal memuat profil dari database.';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _pickAvatar() async {
+    if (_uploadingAvatar) return;
+    final picker = ImagePicker();
+    final file = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 800,
+      maxHeight: 800,
+      imageQuality: 85,
+    );
+    if (file == null) return;
+    if (!mounted) return;
+    setState(() => _uploadingAvatar = true);
+    try {
+      final bytes = await file.readAsBytes();
+      final contentType = file.mimeType ?? 'image/jpeg';
+      final url = await SupabaseService.instance.uploadAvatar(
+        bytes: bytes,
+        fileName: file.name,
+        contentType: contentType,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (_profile != null) _profile!['avatar_url'] = url;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal mengubah foto profil: $e')));
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
+    }
+  }
+
+  String get _name => _profile?['name']?.toString().trim() ?? '';
+  String get _email => _profile?['email']?.toString().trim() ?? '';
+  String get _roleCode =>
+      (_profile?['role']?.toString() ?? 'buyer').toLowerCase();
+  String get _studio => _profile?['studio']?.toString().trim() ?? '';
+  String get _avatarUrl => _profile?['avatar_url']?.toString().trim() ?? '';
+
+  String get _roleLabel => switch (_roleCode) {
+    'admin' => 'ADMIN',
+    'creator' => 'KREATOR',
+    _ => 'PEMBELI',
+  };
+
+  String get _roleDescription => switch (_roleCode) {
+    'admin' => 'Administrator Studio',
+    'creator' => 'Kreator Aset 3D',
+    _ => 'Pembeli Lisensi',
+  };
+
+  String get _joinedLabel {
+    final raw = _profile?['joined']?.toString() ?? '';
+    final date =
+        DateTime.tryParse(raw) ??
+        DateTime.tryParse(_profile?['created_at']?.toString() ?? '');
+    if (date == null) return _roleDescription;
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'Mei',
+      'Jun',
+      'Jul',
+      'Agu',
+      'Sep',
+      'Okt',
+      'Nov',
+      'Des',
+    ];
+    return '$_roleDescription · Anggota sejak '
+        '${months[date.month - 1]} ${date.year}';
+  }
+
+  String get _initials {
+    final source = _name.isEmpty ? _email : _name;
+    final letters = source
+        .replaceAll(RegExp(r'[^A-Za-z ]'), '')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .take(2)
+        .map((part) => part[0].toUpperCase())
+        .join();
+    return letters.isEmpty ? '?' : letters;
+  }
+
+  static String _compactRupiah(int value) {
+    if (value <= 0) return 'Rp 0';
+    if (value >= 1000000000) {
+      return 'Rp ${(value / 1000000000).toStringAsFixed(1).replaceAll('.', ',')} M';
+    }
+    if (value >= 1000000) {
+      return 'Rp ${(value / 1000000).toStringAsFixed(1).replaceAll('.', ',')} Jt';
+    }
+    if (value >= 1000) {
+      return 'Rp ${(value / 1000).toStringAsFixed(0)} Rb';
+    }
+    return 'Rp $value';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: const BuyerAppBar(section: 'PROFIL'),
-      body: ListView(
+      body: _body(),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_loadError != null || _profile == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.person_off_outlined,
+                size: 42,
+                color: AppColors.secondary,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _loadError ?? 'Profil pengguna tidak ditemukan.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: _loadProfile,
+                child: const Text('Coba lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadProfile,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           _heroCard(context),
@@ -71,34 +282,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      CircleAvatar(
-                        radius: 36,
-                        backgroundColor: AppColors.surfaceContainerHigh,
-                        onBackgroundImageError: (_, _) {},
-                        backgroundImage: const NetworkImage(
-                          'https://lh3.googleusercontent.com/aida-public/AB6AXuD6s9tr_UnQFCHfDUCjgp6naiOsQn2GLelxdZha-IrK38Z8k_Ofvh9vwDIzNNtx2yWROJKDgBllBQZu-CugGjanVBeMiG1OtaM8iJ6h9sxHCK-NpcoxE71P-6a7YtdUPomXblBdeuYh3WKvcgmDKPo3LDlaA5VDZe5-DS-T8vdxG1LWm2ZAM_4YTfwX6TTaPAdiD1G5D2rdMSLRzcv_g6J6PfKy2WTFERZVGGU9rLM',
+                  GestureDetector(
+                    onTap: _pickAvatar,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        CircleAvatar(
+                          radius: 36,
+                          backgroundColor: AppColors.surfaceContainerHigh,
+                          onBackgroundImageError: _avatarUrl.isEmpty
+                              ? null
+                              : (_, _) {},
+                          backgroundImage: _avatarUrl.isEmpty
+                              ? null
+                              : NetworkImage(_avatarUrl),
+                          child: _avatarUrl.isEmpty
+                              ? Text(
+                                  _initials,
+                                  style: const TextStyle(
+                                    fontFamily: 'Noto Serif',
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.onSurfaceVariant,
+                                  ),
+                                )
+                              : null,
                         ),
-                      ),
-                      Positioned(
-                        right: -2,
-                        bottom: -2,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: const BoxDecoration(
-                            color: AppColors.primary,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.verified,
-                            size: 13,
-                            color: AppColors.onPrimary,
+                        Positioned(
+                          right: -2,
+                          bottom: -2,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                              color: AppColors.primary,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.verified,
+                              size: 13,
+                              color: AppColors.onPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                        Positioned(
+                          left: -2,
+                          bottom: -2,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: AppColors.onSurface.withValues(alpha: 0.7),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.camera_alt,
+                              size: 13,
+                              color: AppColors.onPrimary,
+                            ),
+                          ),
+                        ),
+                        if (_uploadingAvatar)
+                          Positioned.fill(
+                            child: ClipOval(
+                              child: Container(
+                                color: AppColors.onSurface.withValues(
+                                  alpha: 0.35,
+                                ),
+                                alignment: Alignment.center,
+                                child: const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.onPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
@@ -107,12 +369,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       children: [
                         Row(
                           children: [
-                            const Flexible(
+                            Flexible(
                               child: Text(
-                                'Deva Praditya',
+                                _name.isEmpty ? _email : _name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontFamily: 'Noto Serif',
                                   fontVariations: [FontVariation('wght', 600)],
                                   fontSize: 18,
@@ -132,9 +394,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 color: AppColors.tertiaryFixed,
                                 borderRadius: BorderRadius.circular(4),
                               ),
-                              child: const Text(
-                                'PRO CURATOR',
-                                style: TextStyle(
+                              child: Text(
+                                _roleLabel,
+                                style: const TextStyle(
                                   fontFamily: 'Public Sans',
                                   fontVariations: [FontVariation('wght', 700)],
                                   fontSize: 9,
@@ -148,12 +410,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ],
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Blender 3D Environment & Rigging Artist · Anggota '
-                          'sejak Mar 2023',
+                        Text(
+                          _studio.isEmpty
+                              ? _joinedLabel
+                              : '$_studio · $_joinedLabel',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 11.5,
                             height: 1.4,
                             color: AppColors.onSurfaceVariant,
@@ -161,19 +424,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                         const SizedBox(height: 6),
                         Row(
-                          children: const [
-                            Icon(
+                          children: [
+                            const Icon(
                               Icons.mail_outline,
                               size: 14,
                               color: AppColors.secondary,
                             ),
-                            SizedBox(width: 4),
+                            const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                'deva.praditya@creativecraft.io',
+                                _email.isEmpty ? '—' : _email,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 11,
                                   color: AppColors.secondary,
                                 ),
@@ -195,13 +458,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: AppColors.surfaceContainerLow,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                _Metric('14', 'Aset Koleksi', AppColors.primary),
-                _MetricDivider(),
-                _Metric('6', 'Transaksi', AppColors.onSurface),
-                _MetricDivider(),
-                _Metric('Rp 850k', 'Investasi', AppColors.tertiary),
+                _Metric('$_ownedAssets', 'Aset Koleksi', AppColors.primary),
+                const _MetricDivider(),
+                _Metric('${_orders.length}', 'Transaksi', AppColors.onSurface),
+                const _MetricDivider(),
+                _Metric(
+                  _compactRupiah(_investment),
+                  'Investasi',
+                  AppColors.tertiary,
+                ),
               ],
             ),
           ),
@@ -272,7 +539,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           icon: Icons.receipt_long,
           title: 'Riwayat Transaksi',
           subtitle: 'Faktur & tanda terima digital',
-          trailing: const _Chip('6 Pesanan'),
+          trailing: _Chip('${_orders.length} Pesanan'),
           onTap: () => context.go(AppRouter.profileTransactionHistory),
         ),
         _MenuRow(
@@ -280,17 +547,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
           title: 'Notifikasi & Update Model',
           subtitle: 'Pembaruan file mesh .blend',
           highlighted: true,
-          trailing: const _Chip('3 Baru', emphasized: true),
-          onTap: () => context.push(AppRouter.notifications),
+          trailing: _Chip(
+            _unreadNotifications == 0
+                ? 'Tidak ada baru'
+                : '$_unreadNotifications Baru',
+            emphasized: _unreadNotifications > 0,
+          ),
+          onTap: () {
+            context.push(AppRouter.notifications).then((_) {
+              if (mounted) _loadProfile();
+            });
+          },
         ),
         _MenuRow(
           icon: Icons.bookmark,
           iconColor: AppColors.tertiary,
           title: 'Koleksi Favorit & Wishlist',
           subtitle: 'Aset 3D siap diakuisisi',
-          trailing: const Text(
-            '12 Disimpan',
-            style: TextStyle(
+          trailing: Text(
+            '$_wishlistCount Disimpan',
+            style: const TextStyle(
               fontFamily: 'Public Sans',
               fontSize: 11,
               fontWeight: FontWeight.w500,
@@ -396,14 +672,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _MenuRow(
           icon: Icons.forum,
           muted: true,
-          title: 'Pusat Bantuan & Komunitas Discord PolyCraft',
+          title: 'Pusat Bantuan & Komunitas Discord 3DMARKET',
           trailing: const Icon(
             Icons.arrow_outward,
             size: 16,
             color: AppColors.outline,
           ),
           showChevron: false,
-          onTap: () => notify('Membuka pusat bantuan & Discord PolyCraft.'),
+          onTap: () => notify('Membuka pusat bantuan & Discord 3DMARKET.'),
         ),
         _MenuRow(
           icon: Icons.flag,
@@ -426,9 +702,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: SizedBox(
         height: 48,
         child: TextButton.icon(
-          onPressed: () {
+          onPressed: () async {
+            try {
+              await SupabaseService.instance.signOut();
+            } catch (_) {
+              // Tetap akhiri sesi lokal walau jaringan bermasalah.
+            }
             AuthSession.instance.signOut();
-            context.go(AppRouter.login);
+            WishlistStore.instance.clear();
+            PurchaseStore.instance.clear();
+            if (context.mounted) context.go(AppRouter.login);
           },
           style: TextButton.styleFrom(
             backgroundColor: AppColors.errorContainer.withValues(alpha: 0.40),
@@ -656,7 +939,7 @@ class _VersionNote extends StatelessWidget {
     return Column(
       children: const [
         Text(
-          'PolyCraft 3D Mobile v1.4.0 (Build 2026.11)',
+          '3DMARKET 3D Mobile v1.4.0 (Build 2026.11)',
           style: TextStyle(
             fontFamily: 'Noto Serif',
             fontStyle: FontStyle.italic,

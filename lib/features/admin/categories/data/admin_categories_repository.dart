@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Satu simpul kategori pada taksonomi katalog admin.
 class AdminCategory {
   AdminCategory({
+    this.id,
     required this.name,
     required this.slug,
     required this.icon,
@@ -11,6 +13,7 @@ class AdminCategory {
     this.active = true,
   });
 
+  String? id;
   String name;
   String slug;
   IconData icon;
@@ -20,6 +23,17 @@ class AdminCategory {
 
   /// Kategori nonaktif disembunyikan dari beranda pembeli.
   bool get draft => !active;
+
+  /// Build from Supabase row.
+  factory AdminCategory.fromMap(Map<String, dynamic> row) => AdminCategory(
+        id: row['id']?.toString(),
+        name: row['name']?.toString() ?? 'Kategori',
+        slug: row['slug']?.toString() ?? '',
+        icon: Icons.category_outlined,
+        modelCount: (row['model_count'] as num?)?.toInt() ?? 0,
+        tags: List<String>.from(row['tags'] ?? const []),
+        active: row['active'] != false,
+      );
 }
 
 /// Data awal kategori (selaras dengan layar Stitch).
@@ -79,11 +93,24 @@ final demoAdminCategories = <AdminCategory>[
 /// Penyimpanan bersama kategori admin — singleton agar semua layar admin
 /// dan pembeli melihat data yang sama secara real-time.
 class AdminCategories extends ChangeNotifier {
-  AdminCategories._() : _items = [...demoAdminCategories];
+  AdminCategories._() : _items = <AdminCategory>[];
 
   static final AdminCategories instance = AdminCategories._();
 
   final List<AdminCategory> _items;
+
+  /// Hydrate from Supabase. Demo items remain if DB empty or offline.
+  Future<void> load() async {
+    try {
+      final rows = await SupabaseService.instance.getCategories(activeOnly: false);
+      _items
+        ..clear()
+        ..addAll(rows.map((row) => AdminCategory.fromMap(row)));
+      notifyListeners();
+    } catch (_) {
+      // offline — keep demo data
+    }
+  }
 
   List<AdminCategory> get items => List<AdminCategory>.unmodifiable(_items);
 
@@ -95,6 +122,50 @@ class AdminCategories extends ChangeNotifier {
   void add(AdminCategory category) {
     _items.add(category);
     notifyListeners();
+  }
+
+  /// Simpan kategori baru ke database lalu tampilkan di memori.
+  /// Mengembalikan `true` bila berhasil tersimpan ke Supabase.
+  Future<bool> create(AdminCategory category) async {
+    var persisted = false;
+    try {
+      final row = await SupabaseService.instance.createCategory({
+        'name': category.name,
+        'slug': category.slug,
+        'tags': category.tags,
+        'active': category.active,
+        'model_count': category.modelCount,
+      });
+      category.id = row['id']?.toString();
+      persisted = category.id != null;
+    } catch (_) {
+      // Offline / RLS: tetap tampil di sesi ini.
+    }
+    _items.add(category);
+    notifyListeners();
+    return persisted;
+  }
+
+  /// Simpan perubahan kategori yang sudah ada ke database.
+  /// Mengembalikan `true` bila berhasil tersimpan ke Supabase.
+  Future<bool> update(AdminCategory category) async {
+    var persisted = false;
+    final id = category.id;
+    if (id != null) {
+      try {
+        await SupabaseService.instance.updateCategory(id, {
+          'name': category.name,
+          'slug': category.slug,
+          'tags': category.tags,
+          'active': category.active,
+        });
+        persisted = true;
+      } catch (_) {
+        // Offline / RLS: perubahan tetap berlaku di sesi ini.
+      }
+    }
+    notifyListeners();
+    return persisted;
   }
 
   void insertAt(int index, AdminCategory category) {

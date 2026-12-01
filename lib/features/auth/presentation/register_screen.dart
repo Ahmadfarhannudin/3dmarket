@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -15,6 +16,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirm = TextEditingController();
   bool _terms = false;
   bool _obscure = true;
+  bool _loading = false;
+  String? _registerError;
   String _role = 'Character Rigging';
 
   // Real-time validation states
@@ -91,7 +94,55 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _emailError == null &&
       _passwordError == null &&
       _confirmError == null &&
-      _terms;
+      _terms &&
+      !_loading;
+
+  Future<void> _submitRegister() async {
+    if (!_isValid) return;
+
+    setState(() {
+      _loading = true;
+      _registerError = null;
+    });
+
+    try {
+      final res = await SupabaseService.instance.signUp(
+        email: _email.text.trim(),
+        password: _password.text,
+        name: _name.text.trim(),
+      );
+
+      if (!mounted) return;
+
+      if (res.user != null) {
+        setState(() {
+          _loading = false;
+        });
+        if (!mounted) return;
+        await _showRegisterSuccess();
+        if (!mounted) return;
+        Navigator.pop(context);
+        return;
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _registerError = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<void> _showRegisterSuccess() {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _RegisterSuccessDialog(email: _email.text.trim()),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -137,7 +188,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
         children: [
           const Text(
-            'Bergabung dengan\nArsip PolyCraft',
+            'Bergabung dengan\nArsip 3DMARKET',
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,
@@ -177,8 +228,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     labelStyle: TextStyle(
                       color: _role == role ? Colors.white : AppColors.onSurface,
                       fontSize: 12,
-                      fontWeight:
-                          _role == role ? FontWeight.bold : FontWeight.normal,
+                      fontWeight: _role == role
+                          ? FontWeight.bold
+                          : FontWeight.normal,
                     ),
                     backgroundColor: AppColors.surfaceContainerLow,
                     shape: RoundedRectangleBorder(
@@ -253,11 +305,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   controlAffinity: ListTileControlAffinity.leading,
                 ),
                 const SizedBox(height: 16),
+                if (_registerError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.errorContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _registerError!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.onErrorContainer,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 SizedBox(
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton(
-                    onPressed: _isValid ? () => Navigator.pop(context) : null,
+                    onPressed: _isValid ? _submitRegister : null,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
@@ -267,10 +337,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                       elevation: 0,
                     ),
-                    child: const Text(
-                      'Daftarkan Akun Kreator',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
+                    child: _loading
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'Daftarkan Akun Kreator',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
                   ),
                 ),
               ],
@@ -339,6 +418,70 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RegisterSuccessDialog extends StatefulWidget {
+  const _RegisterSuccessDialog({required this.email});
+
+  final String email;
+
+  @override
+  State<_RegisterSuccessDialog> createState() => _RegisterSuccessDialogState();
+}
+
+class _RegisterSuccessDialogState extends State<_RegisterSuccessDialog> {
+  bool _showSuccess = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _showSuccess = true);
+    });
+    Future<void>.delayed(const Duration(milliseconds: 1750), () {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: _showSuccess
+                ? const Icon(
+                    Icons.check_circle,
+                    key: ValueKey('success'),
+                    color: Color(0xFF2E7D32),
+                    size: 48,
+                  )
+                : const SizedBox(
+                    key: ValueKey('loading'),
+                    width: 42,
+                    height: 42,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: AppColors.primary,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            _showSuccess ? 'Registrasi berhasil' : 'Menyimpan akun...',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          if (_showSuccess) ...[
+            const SizedBox(height: 6),
+            Text('Akun ${widget.email} berhasil terdaftar. Silakan masuk.'),
+          ],
+        ],
+      ),
     );
   }
 }

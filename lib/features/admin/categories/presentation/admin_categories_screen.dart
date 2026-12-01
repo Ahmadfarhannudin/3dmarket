@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/features/admin/categories/data/admin_categories_repository.dart';
+import 'package:_3dmarket/features/admin/shared/admin_store.dart';
 import 'package:_3dmarket/features/admin/shared/admin_widgets.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 /// Taksonomi kategori katalog studio admin.
 ///
@@ -32,8 +34,14 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
   final _categories = AdminCategories.instance;
   final _search = TextEditingController();
 
-  int get _totalModels =>
-      _categories.items.fold(0, (sum, category) => sum + category.modelCount);
+  int get _totalModels => AdminStore.instance.assets.length;
+
+  int _modelCountFor(AdminCategory category) {
+    final name = category.name.trim().toLowerCase();
+    return AdminStore.instance.assets
+        .where((a) => a.meta.split('·').first.trim().toLowerCase() == name)
+        .length;
+  }
 
   int get _subCategories =>
       _categories.items.fold(0, (sum, category) => sum + category.tags.length);
@@ -52,11 +60,15 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
   void initState() {
     super.initState();
     _categories.addListener(_rebuild);
+    AdminStore.instance.addListener(_rebuild);
+    _categories.load();
+    AdminStore.instance.loadAssets();
   }
 
   @override
   void dispose() {
     _categories.removeListener(_rebuild);
+    AdminStore.instance.removeListener(_rebuild);
     _search.dispose();
     super.dispose();
   }
@@ -420,7 +432,7 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          '${_formatThousands(category.modelCount)} Model '
+                          '${_formatThousands(_modelCountFor(category))} Model '
                           '${category.active ? 'Aktif' : 'Terdata'}',
                           style: const TextStyle(
                             fontSize: 9.5,
@@ -435,7 +447,7 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
                       'Lihat hierarki',
                       () => showAdminInfoSheet(context, category.name, [
                         'Slug: ${category.slug}',
-                        '${category.modelCount} model terdaftar',
+                        '${_modelCountFor(category)} model terdaftar',
                         'Tag: ${category.tags.join(', ')}',
                       ]),
                     ),
@@ -481,6 +493,12 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
   void _toggleActive(AdminCategory category, bool value) {
     category.active = value;
     _categories.notifyChanged();
+    // Persist toggle to Supabase
+    if (category.id != null) {
+      SupabaseService.instance
+          .updateCategory(category.id!, {'active': value})
+          .catchError((_) {});
+    }
     adminSnack(
       context,
       value
@@ -515,6 +533,11 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
     );
     if (confirmed != true || !mounted) return;
     _categories.remove(category);
+    if (category.id != null) {
+      try {
+        await SupabaseService.instance.deleteCategory(category.id!);
+      } catch (_) {}
+    }
     adminSnack(context, '${category.name} dihapus.');
   }
 
@@ -657,8 +680,9 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
       slug = '/kategori/$slug';
     }
 
+    var persisted = true;
     if (existing == null) {
-      _categories.add(
+      persisted = await _categories.create(
         AdminCategory(
           name: name,
           slug: slug,
@@ -675,11 +699,14 @@ class _AdminCategoriesScreenState extends State<AdminCategoriesScreen> {
         ..icon = icon
         ..tags = tags.isEmpty ? existing.tags : tags
         ..active = active;
-      _categories.notifyChanged();
+      persisted = await _categories.update(existing);
     }
+    if (!mounted) return;
     adminSnack(
       context,
-      existing == null ? '$name ditambahkan.' : '$name diperbarui.',
+      persisted
+          ? (existing == null ? '$name ditambahkan.' : '$name diperbarui.')
+          : '$name disimpan sementara, tetapi gagal tersinkron ke database.',
     );
   }
 

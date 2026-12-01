@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
 import 'package:_3dmarket/app/router.dart';
 import 'package:_3dmarket/features/auth/domain/auth_session.dart';
+import 'package:_3dmarket/services/supabase_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -12,23 +13,6 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  // Akun demo yang sengaja dibuat sederhana supaya mudah dipakai saat
-  // pengujian/presentasi. Akun lama tetap diterima sebagai alias.
-  static const String demoBuyerEmail = 'pembeli@demo.com';
-  static const String demoBuyerPassword = 'pembeli123';
-  static const String demoAdminEmail = 'admin@demo.com';
-  static const String demoAdminPassword = 'admin123';
-
-  static const Map<String, String> _buyerAccounts = {
-    demoBuyerEmail: demoBuyerPassword,
-    'deva.praditya@studio3d.id': 'kreator3d',
-  };
-
-  static const Map<String, String> _adminAccounts = {
-    demoAdminEmail: demoAdminPassword,
-    'admin@gmail.com': 'admin123',
-  };
-
   static final RegExp _emailPattern = RegExp(
     r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$',
   );
@@ -37,21 +21,16 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   bool _obscure = true;
   bool _remember = true;
-  bool _loadingBuyer = false;
-  bool _loadingAdmin = false;
+  bool _loading = false;
 
-  // Validasi realtime: pesan baru muncul setelah kolom disentuh/di-submit,
-  // lalu ikut berubah setiap kali pengguna mengetik.
   bool _emailTouched = false;
   bool _passwordTouched = false;
   String? _authError;
 
-  bool get _busy => _loadingBuyer || _loadingAdmin;
+  bool get _busy => _loading;
 
   bool get _emailIsValid => _emailPattern.hasMatch(_email.text.trim());
-
   bool get _passwordIsValid => _password.text.length >= 8;
-
   bool get _formIsValid => _emailIsValid && _passwordIsValid;
 
   String? get _emailError {
@@ -97,17 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
-  void _fillDemo({required bool admin}) {
-    _email.text = admin ? demoAdminEmail : demoBuyerEmail;
-    _password.text = admin ? demoAdminPassword : demoBuyerPassword;
-    setState(() {
-      _emailTouched = true;
-      _passwordTouched = true;
-      _authError = null;
-    });
-  }
-
-  Future<void> _submit({required bool admin}) async {
+  Future<void> _submit() async {
     setState(() {
       _emailTouched = true;
       _passwordTouched = true;
@@ -122,49 +91,83 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() {
-      if (admin) {
-        _loadingAdmin = true;
-      } else {
-        _loadingBuyer = true;
-      }
+      _loading = true;
     });
-
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (!mounted) return;
 
     final email = _email.text.trim();
     final password = _password.text;
-    final accounts = admin ? _adminAccounts : _buyerAccounts;
-    final matches = accounts[email] == password;
 
-    setState(() {
-      _loadingBuyer = false;
-      _loadingAdmin = false;
-    });
-
-    if (matches) {
-      AuthSession.instance.signIn(
-        role: admin ? UserRole.admin : UserRole.buyer,
+    try {
+      final res = await SupabaseService.instance.signIn(
         email: email,
+        password: password,
       );
-      if (admin) {
-        context.go(AppRouter.admin);
-      } else {
-        context.go(AppRouter.main);
+      if (!mounted) return;
+
+      if (res.user != null) {
+        final profile = await SupabaseService.instance.getProfile();
+        final role = profile?['role']?.toString().toLowerCase() ?? 'buyer';
+
+        // Blokir akun oleh admin → tolak login dengan pesan eksplisit.
+        if ((profile?['blocked'] as bool?) == true) {
+          setState(() {
+            _loading = false;
+          });
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Akun Anda telah diblokir oleh admin.'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+          return;
+        }
+
+        setState(() {
+          _loading = false;
+        });
+
+        AuthSession.instance.syncFromSupabase(email: email, roleStr: role);
+        await _showLoginSuccess();
+        if (!mounted) return;
+
+        if (role == 'admin') {
+          context.go(AppRouter.admin);
+        } else {
+          context.go(AppRouter.main);
+        }
       }
+    } catch (_) {
+      if (!mounted) return;
+
+      var emailRegistered = false;
+      try {
+        emailRegistered = await SupabaseService.instance.emailExists(email);
+      } catch (_) {
+        // Keep generic auth error when profile lookup is unavailable.
+      }
+
+      setState(() {
+        _loading = false;
+        _authError = emailRegistered
+            ? 'Kata sandi salah. Periksa kembali kata sandi Anda.'
+            : 'Email belum terdaftar. Silakan daftar terlebih dahulu.';
+      });
       return;
     }
 
     setState(() {
-      _authError = admin
-          ? 'Email atau kata sandi admin tidak cocok. Gunakan akun demo Admin.'
-          : 'Email atau kata sandi pembeli tidak cocok. Gunakan akun demo Pembeli.';
+      _loading = false;
+      _authError = 'Email atau kata sandi tidak cocok.';
     });
   }
 
-  Future<void> _quickLogin({required bool admin}) async {
-    _fillDemo(admin: admin);
-    await _submit(admin: admin);
+  Future<void> _showLoginSuccess() {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _LoginSuccessDialog(email: _email.text.trim()),
+    );
   }
 
   @override
@@ -211,7 +214,7 @@ class _LoginScreenState extends State<LoginScreen> {
               borderRadius: BorderRadius.circular(20),
             ),
             child: const Text(
-              'POLYCRAFT 3D VAULT • AKUN KREATOR',
+              '3DMARKET 3D VAULT • AKUN KREATOR',
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
@@ -222,7 +225,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Masuk ke Studio PolyCraft',
+            'Masuk ke Studio 3DMARKET',
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,
@@ -241,8 +244,6 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 16),
           _spotlight(),
-          const SizedBox(height: 14),
-          _demoAccounts(),
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(18),
@@ -264,7 +265,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   'nama@domain.com',
                   errorText: _emailError,
                   keyboardType: TextInputType.emailAddress,
-                  onSubmitted: (_) => _submit(admin: false),
+                  onSubmitted: (_) => _submit(),
                   trailing: _emailTouched && _emailIsValid
                       ? const Padding(
                           padding: EdgeInsets.only(right: 12),
@@ -284,7 +285,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   'Minimal 8 karakter terenkripsi',
                   obscure: _obscure,
                   errorText: _passwordError,
-                  onSubmitted: (_) => _submit(admin: false),
+                  onSubmitted: (_) => _submit(),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -334,7 +335,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton.icon(
-                    onPressed: _busy ? null : () => _submit(admin: false),
+                    onPressed: _busy ? null : _submit,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
@@ -342,7 +343,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    icon: _loadingBuyer
+                    icon: _loading
                         ? const SizedBox(
                             width: 16,
                             height: 16,
@@ -353,54 +354,13 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : const Icon(Icons.login),
                     label: const Text(
-                      'Masuk ke Akun Studio',
+                      'Masuk',
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: OutlinedButton.icon(
-              onPressed: _busy ? null : () => _submit(admin: true),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.onSurface,
-                backgroundColor: AppColors.surfaceContainerLowest,
-                side: BorderSide(
-                  color: AppColors.primary.withValues(alpha: 0.35),
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              icon: _loadingAdmin
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.admin_panel_settings_outlined, size: 20),
-              label: const Text(
-                'Masuk Studio Admin',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Khusus kurator 3DMarket — kelola katalog, pesanan, dan analitik.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: AppColors.secondary),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : () => _fillDemo(admin: false),
-            icon: const Icon(Icons.g_mobiledata, size: 28),
-            label: const Text('Lanjutkan dengan Google Workspace'),
           ),
           const SizedBox(height: 16),
           Row(
@@ -428,146 +388,6 @@ class _LoginScreenState extends State<LoginScreen> {
               SizedBox(width: 8),
               _Trust('lock', 'Enkripsi Aman', 'Firebase Auth'),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _demoAccounts() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.28)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.bolt, size: 17, color: AppColors.primary),
-              SizedBox(width: 5),
-              Text(
-                'Akun Demo — sekali ketuk',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.onSurface,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          const Text(
-            'Ketuk "Isi" untuk melengkapi formulir, atau "Masuk" untuk langsung login.',
-            style: TextStyle(
-              fontSize: 10.5,
-              height: 1.35,
-              color: AppColors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _demoTile(
-            title: 'Pembeli',
-            email: demoBuyerEmail,
-            password: demoBuyerPassword,
-            icon: Icons.person_outline,
-            loading: _loadingBuyer,
-            enabled: !_busy,
-            onFill: () => _fillDemo(admin: false),
-            onLogin: () => _quickLogin(admin: false),
-          ),
-          const SizedBox(height: 8),
-          _demoTile(
-            title: 'Admin',
-            email: demoAdminEmail,
-            password: demoAdminPassword,
-            icon: Icons.admin_panel_settings_outlined,
-            loading: _loadingAdmin,
-            enabled: !_busy,
-            onFill: () => _fillDemo(admin: true),
-            onLogin: () => _quickLogin(admin: true),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _demoTile({
-    required String title,
-    required String email,
-    required String password,
-    required IconData icon,
-    required bool loading,
-    required bool enabled,
-    required VoidCallback onFill,
-    required VoidCallback onLogin,
-  }) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 7, 7, 7),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: AppColors.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onSurface,
-                  ),
-                ),
-                Text(
-                  '$email  •  $password',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: AppColors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          TextButton(
-            onPressed: enabled ? onFill : null,
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: const Text('Isi', style: TextStyle(fontSize: 11.5)),
-          ),
-          const SizedBox(width: 2),
-          FilledButton(
-            onPressed: enabled ? onLogin : null,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.onPrimary,
-              minimumSize: const Size(0, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: loading
-                ? const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.onPrimary,
-                    ),
-                  )
-                : const Text('Masuk', style: TextStyle(fontSize: 11.5)),
           ),
         ],
       ),
@@ -735,6 +555,70 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _LoginSuccessDialog extends StatefulWidget {
+  const _LoginSuccessDialog({required this.email});
+
+  final String email;
+
+  @override
+  State<_LoginSuccessDialog> createState() => _LoginSuccessDialogState();
+}
+
+class _LoginSuccessDialogState extends State<_LoginSuccessDialog> {
+  bool _showSuccess = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _showSuccess = true);
+    });
+    Future<void>.delayed(const Duration(milliseconds: 1750), () {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: _showSuccess
+                ? const Icon(
+                    Icons.check_circle,
+                    key: ValueKey('success'),
+                    color: Color(0xFF2E7D32),
+                    size: 48,
+                  )
+                : const SizedBox(
+                    key: ValueKey('loading'),
+                    width: 42,
+                    height: 42,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: AppColors.primary,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            _showSuccess ? 'Login berhasil' : 'Memverifikasi akun...',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          if (_showSuccess) ...[
+            const SizedBox(height: 6),
+            Text('Akun ${widget.email} berhasil masuk.'),
+          ],
+        ],
+      ),
     );
   }
 }

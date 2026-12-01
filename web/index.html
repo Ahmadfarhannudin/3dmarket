@@ -33,6 +33,21 @@
   <link rel="manifest" href="manifest.json">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <script type="module" src="./assets/packages/model_viewer_plus/assets/model-viewer.min.js" defer></script>
+  <script type="text/javascript" src="https://app.sandbox.midtrans.com/snap/snap.js" data-client-key="Mid-client-Rkz2VwTvyeFzhrxy"></script>
+  <script>
+    window.openMidtransSnap = function(snapToken, onSuccess, onPending, onError, onClose) {
+      if (!window.snap) {
+        if (onError) onError('Midtrans Snap.js belum termuat');
+        return;
+      }
+      window.snap.pay(snapToken, {
+        onSuccess: function() { if (onSuccess) onSuccess(); },
+        onPending: function() { if (onPending) onPending(); },
+        onError: function() { if (onError) onError('Pembayaran gagal'); },
+        onClose: function() { if (onClose) onClose(); }
+      });
+    };
+  </script>
 </head>
 <body>
   <!--

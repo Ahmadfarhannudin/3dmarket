@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:model_viewer_plus/model_viewer_plus.dart';
 
 import 'package:_3dmarket/app/router.dart';
 import 'package:_3dmarket/core/constants/app_colors.dart';
+import 'package:_3dmarket/core/utils/model_source.dart';
 
 /// Menampilkan pesan singkat dengan mengganti snackbar yang sedang tampil.
 void adminSnack(BuildContext context, String message) {
@@ -427,13 +429,55 @@ class AdminAssetThumb extends StatelessWidget {
   const AdminAssetThumb({
     super.key,
     required this.imageUrl,
+    this.modelUrl,
     this.rank,
     this.rankHighlight = false,
   });
 
   final String? imageUrl;
+
+  /// URL model 3D (`assets.model_url`). Dipakai sebagai pratinjau bila aset
+  /// belum punya foto sampul.
+  final String? modelUrl;
   final int? rank;
   final bool rankHighlight;
+
+  Widget _placeholder() => const Icon(
+    Icons.view_in_ar,
+    size: 22,
+    color: AppColors.outline,
+  );
+
+  /// Pratinjau: foto sampul → model 3D → ikon bawaan.
+  Widget _preview() {
+    final image = imageUrl?.trim() ?? '';
+    if (image.isNotEmpty) {
+      return Image.network(
+        image,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _modelPreviewOrPlaceholder(),
+      );
+    }
+    return _modelPreviewOrPlaceholder();
+  }
+
+  Widget _modelPreviewOrPlaceholder() {
+    final model = modelUrl?.trim() ?? '';
+    if (model.isEmpty) return _placeholder();
+    return IgnorePointer(
+      child: ModelViewer(
+        src: resolveModelSource(model),
+        backgroundColor: AppColors.surfaceContainer,
+        autoRotate: true,
+        cameraControls: false,
+        disableZoom: true,
+        disablePan: true,
+        loading: Loading.eager,
+        debugLogging: false,
+        relatedCss: 'model-viewer{--poster-color:transparent;}',
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -448,21 +492,7 @@ class AdminAssetThumb extends StatelessWidget {
               width: 52,
               height: 52,
               color: AppColors.surfaceContainer,
-              child: imageUrl == null
-                  ? const Icon(
-                      Icons.view_in_ar,
-                      size: 22,
-                      color: AppColors.outline,
-                    )
-                  : Image.network(
-                      imageUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const Icon(
-                        Icons.view_in_ar,
-                        size: 22,
-                        color: AppColors.outline,
-                      ),
-                    ),
+              child: _preview(),
             ),
           ),
           if (rank != null)
